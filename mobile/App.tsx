@@ -1,20 +1,1036 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  SafeAreaView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+
+import * as LocalAuthentication from 'expo-local-authentication';
+
+import {
+  createKeylessIdentity,
+  signPairingChallenge,
+} from './src/crypto/identity';
+
+import {
+  approvePairing,
+  getPairingSession,
+  PairingSession,
+  registerCredential,
+} from './src/api/keyless';
+
+type Screen =
+  | 'welcome'
+  | 'createIdentity'
+  | 'identityCreated'
+  | 'protectIdentity'
+  | 'biometricProtected'
+  | 'connectComputer'
+  | 'pairConfirm'
+  | 'pairingSuccess';
 
 export default function App() {
+  const [screen, setScreen] = useState<Screen>('welcome');
+
+  const [creating, setCreating] = useState(false);
+  const [loadingPairing, setLoadingPairing] = useState(false);
+  const [approvingPairing, setApprovingPairing] = useState(false);
+
+  const [pairingId, setPairingId] = useState('');
+  const [pairingSession, setPairingSession] =
+    useState<PairingSession | null>(null);
+
+  async function handleCreateIdentity() {
+    try {
+      setCreating(true);
+
+      const identity = await createKeylessIdentity();
+
+      console.log('Keyless identity created');
+      console.log('Credential ID:', identity.credentialId);
+      console.log('Public Key:', identity.publicKey);
+
+      const result = await registerCredential({
+        credentialId: identity.credentialId,
+        publicKey: identity.publicKey,
+        deviceName: 'Mustafa Android Phone',
+      });
+
+      console.log('Credential registered with Keyless backend');
+      console.log(result);
+
+      setScreen('identityCreated');
+    } catch (error) {
+      console.error(
+        'Failed to create/register Keyless identity:',
+        error
+      );
+
+      Alert.alert(
+        'Something went wrong',
+        'Keyless could not create or register your secure identity.'
+      );
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function verifyBiometric(
+    message = 'Verify your identity for Keyless'
+  ): Promise<boolean> {
+    try {
+      const hasHardware =
+        await LocalAuthentication.hasHardwareAsync();
+
+      if (!hasHardware) {
+        Alert.alert(
+          'Biometrics unavailable',
+          'This device does not support biometric authentication.'
+        );
+
+        return false;
+      }
+
+      const enrolled =
+        await LocalAuthentication.isEnrolledAsync();
+
+      if (!enrolled) {
+        Alert.alert(
+          'No biometric enrolled',
+          'Set up a fingerprint or biometric on this device first.'
+        );
+
+        return false;
+      }
+
+      const result =
+        await LocalAuthentication.authenticateAsync({
+          promptMessage: message,
+          cancelLabel: 'Cancel',
+          fallbackLabel: 'Use device passcode',
+          disableDeviceFallback: false,
+        });
+
+      return result.success;
+    } catch (error) {
+      console.error('Biometric error:', error);
+
+      Alert.alert(
+        'Verification failed',
+        'Keyless could not verify your identity.'
+      );
+
+      return false;
+    }
+  }
+
+  async function handleBiometricVerification() {
+    const success = await verifyBiometric();
+
+    if (success) {
+      setScreen('biometricProtected');
+    }
+  }
+
+  async function handleFindPairing() {
+    const cleanPairingId = pairingId.trim();
+
+    if (!cleanPairingId) {
+      Alert.alert(
+        'Pairing ID required',
+        'Enter the pairing ID shown on your computer.'
+      );
+
+      return;
+    }
+
+    try {
+      setLoadingPairing(true);
+
+      const session =
+        await getPairingSession(cleanPairingId);
+
+      if (session.status === 'expired') {
+        Alert.alert(
+          'Pairing expired',
+          'Create a new pairing request on your computer.'
+        );
+
+        return;
+      }
+
+      if (session.status !== 'pending') {
+        Alert.alert(
+          'Pairing unavailable',
+          `This pairing request is currently ${session.status}.`
+        );
+
+        return;
+      }
+
+      setPairingSession(session);
+      setScreen('pairConfirm');
+    } catch (error) {
+      console.error('Could not load pairing:', error);
+
+      Alert.alert(
+        'Pairing not found',
+        'Keyless could not find this pairing request. Check the ID and try again.'
+      );
+    } finally {
+      setLoadingPairing(false);
+    }
+  }
+
+  async function handleApprovePairing() {
+    if (!pairingSession) {
+      return;
+    }
+
+    try {
+      setApprovingPairing(true);
+
+      // Require biometric verification before pairing.
+      const verified = await verifyBiometric(
+        `Pair with ${pairingSession.computerName}`
+      );
+
+      if (!verified) {
+        return;
+      }
+
+      // Sign the real server challenge using the phone's
+      // locally stored Keyless private key.
+      const signed =
+        await signPairingChallenge(
+          pairingSession.challenge
+        );
+
+      console.log(
+        'Pairing challenge signed by phone'
+      );
+
+      // Send credential ID + signature to backend.
+      // The private key never leaves the phone.
+      const result = await approvePairing(
+        pairingSession.pairingId,
+        signed.credentialId,
+        signed.signature
+      );
+
+      console.log('Pairing approved:', result);
+
+      setScreen('pairingSuccess');
+    } catch (error) {
+      console.error(
+        'Pairing approval failed:',
+        error
+      );
+
+      Alert.alert(
+        'Could not pair computer',
+        'Keyless could not securely pair this computer. Check that the backend still has your credential registered and that the pairing request has not expired.'
+      );
+    } finally {
+      setApprovingPairing(false);
+    }
+  }
+
+  // --------------------------------------------------
+  // PAIRING SUCCESS
+  // --------------------------------------------------
+
+  if (screen === 'pairingSuccess') {
+    return (
+      <SafeAreaView style={styles.container}>
+        <StatusBar style="dark" />
+
+        <View style={styles.content}>
+          <View style={styles.identityHero}>
+            <View style={styles.successIcon}>
+              <Text style={styles.successIconText}>
+                ✓
+              </Text>
+            </View>
+
+            <Text style={styles.title}>
+              {pairingSession?.computerName ??
+                "Mustafa's PC"}{' '}
+              is connected
+            </Text>
+
+            <Text style={styles.subtitle}>
+              This computer has been cryptographically
+              paired with your Keyless identity.
+            </Text>
+
+            <View style={styles.infoCard}>
+              <Text style={styles.infoTitle}>
+                Trusted computer
+              </Text>
+
+              <Text style={styles.infoText}>
+                Future authentication requests from this
+                computer can now be linked to your Keyless
+                credential.
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.bottom}>
+            <TouchableOpacity
+              style={styles.primaryButton}
+              onPress={() =>
+                Alert.alert(
+                  'Keyless',
+                  'Next we will build the Keyless home screen and real DemoApp sign-in requests.'
+                )
+              }
+            >
+              <Text style={styles.primaryButtonText}>
+                Continue
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // --------------------------------------------------
+  // PAIRING CONFIRMATION
+  // --------------------------------------------------
+
+  if (
+    screen === 'pairConfirm' &&
+    pairingSession
+  ) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <StatusBar style="dark" />
+
+        <View style={styles.content}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() =>
+              setScreen('connectComputer')
+            }
+            disabled={approvingPairing}
+          >
+            <Text style={styles.backText}>
+              ← Back
+            </Text>
+          </TouchableOpacity>
+
+          <View style={styles.identityHero}>
+            <View style={styles.identityIcon}>
+              <Text style={styles.identityIconText}>
+                PC
+              </Text>
+            </View>
+
+            <Text style={styles.smallLabel}>
+              PAIR WITH THIS COMPUTER?
+            </Text>
+
+            <Text style={styles.title}>
+              {pairingSession.computerName}
+            </Text>
+
+            <Text style={styles.subtitle}>
+              This computer is requesting a trusted
+              relationship with your Keyless identity.
+            </Text>
+
+            <View style={styles.deviceCard}>
+              <View>
+                <Text style={styles.deviceLabel}>
+                  Computer
+                </Text>
+
+                <Text style={styles.deviceValue}>
+                  {pairingSession.computerName}
+                </Text>
+              </View>
+
+              <View style={styles.divider} />
+
+              <View>
+                <Text style={styles.deviceLabel}>
+                  Status
+                </Text>
+
+                <Text style={styles.pendingText}>
+                  Pending verification
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.infoCard}>
+              <Text style={styles.infoTitle}>
+                This computer will become trusted
+              </Text>
+
+              <Text style={styles.infoText}>
+                Keyless will ask your device to verify you,
+                then cryptographically sign this computer's
+                one-time pairing challenge.
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.bottom}>
+            <TouchableOpacity
+              style={[
+                styles.primaryButton,
+                approvingPairing &&
+                  styles.disabledButton,
+              ]}
+              onPress={handleApprovePairing}
+              disabled={approvingPairing}
+            >
+              {approvingPairing ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text
+                  style={styles.primaryButtonText}
+                >
+                  Pair computer
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() =>
+                setScreen('connectComputer')
+              }
+              disabled={approvingPairing}
+            >
+              <Text style={styles.secondaryButton}>
+                Cancel
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // --------------------------------------------------
+  // CONNECT COMPUTER
+  // --------------------------------------------------
+
+  if (screen === 'connectComputer') {
+    return (
+      <SafeAreaView style={styles.container}>
+        <StatusBar style="dark" />
+
+        <View style={styles.content}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() =>
+              setScreen('biometricProtected')
+            }
+          >
+            <Text style={styles.backText}>
+              ← Back
+            </Text>
+          </TouchableOpacity>
+
+          <View style={styles.identityHero}>
+            <View style={styles.identityIcon}>
+              <Text style={styles.identityIconText}>
+                +
+              </Text>
+            </View>
+
+            <Text style={styles.title}>
+              Connect your first computer
+            </Text>
+
+            <Text style={styles.subtitle}>
+              Enter the temporary pairing ID created by
+              your computer.
+            </Text>
+
+            <TextInput
+              style={styles.input}
+              value={pairingId}
+              onChangeText={setPairingId}
+              placeholder="Pairing ID"
+              placeholderTextColor="#9999A1"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+
+            <View style={styles.infoCard}>
+              <Text style={styles.infoTitle}>
+                Temporary pairing request
+              </Text>
+
+              <Text style={styles.infoText}>
+                Pairing IDs expire after a few minutes and
+                can only be approved once.
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.bottom}>
+            <TouchableOpacity
+              style={[
+                styles.primaryButton,
+                loadingPairing &&
+                  styles.disabledButton,
+              ]}
+              onPress={handleFindPairing}
+              disabled={loadingPairing}
+            >
+              {loadingPairing ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text
+                  style={styles.primaryButtonText}
+                >
+                  Find computer
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // --------------------------------------------------
+  // DEVICE VERIFICATION ENABLED
+  // --------------------------------------------------
+
+  if (screen === 'biometricProtected') {
+    return (
+      <SafeAreaView style={styles.container}>
+        <StatusBar style="dark" />
+
+        <View style={styles.content}>
+          <View style={styles.identityHero}>
+            <View style={styles.successIcon}>
+              <Text style={styles.successIconText}>
+                ✓
+              </Text>
+            </View>
+
+            <Text style={styles.title}>
+              Device verification enabled
+            </Text>
+
+            <Text style={styles.subtitle}>
+              Keyless can now ask your device to verify you
+              before approving sensitive sign-ins.
+            </Text>
+
+            <View style={styles.infoCard}>
+              <Text style={styles.infoTitle}>
+                Biometric data stays private
+              </Text>
+
+              <Text style={styles.infoText}>
+                Keyless does not receive your fingerprint
+                or face data. Verification is handled by
+                your device.
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.bottom}>
+            <TouchableOpacity
+              style={styles.primaryButton}
+              onPress={() =>
+                setScreen('connectComputer')
+              }
+            >
+              <Text style={styles.primaryButtonText}>
+                Connect a computer
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // --------------------------------------------------
+  // BIOMETRIC SETUP
+  // --------------------------------------------------
+
+  if (screen === 'protectIdentity') {
+    return (
+      <SafeAreaView style={styles.container}>
+        <StatusBar style="dark" />
+
+        <View style={styles.content}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() =>
+              setScreen('identityCreated')
+            }
+          >
+            <Text style={styles.backText}>
+              ← Back
+            </Text>
+          </TouchableOpacity>
+
+          <View style={styles.identityHero}>
+            <View style={styles.identityIcon}>
+              <Text style={styles.identityIconText}>
+                ◎
+              </Text>
+            </View>
+
+            <Text style={styles.title}>
+              Only you can approve sign-ins
+            </Text>
+
+            <Text style={styles.subtitle}>
+              Keyless uses your device's built-in
+              verification before approving sensitive
+              authentication requests.
+            </Text>
+
+            <View style={styles.infoCard}>
+              <Text style={styles.infoTitle}>
+                Your biometric data stays private
+              </Text>
+
+              <Text style={styles.infoText}>
+                Keyless never receives your fingerprint or
+                face data. Verification happens entirely
+                through your device.
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.bottom}>
+            <TouchableOpacity
+              style={styles.primaryButton}
+              onPress={handleBiometricVerification}
+            >
+              <Text style={styles.primaryButtonText}>
+                Verify on this device
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // --------------------------------------------------
+  // IDENTITY CREATED
+  // --------------------------------------------------
+
+  if (screen === 'identityCreated') {
+    return (
+      <SafeAreaView style={styles.container}>
+        <StatusBar style="dark" />
+
+        <View style={styles.content}>
+          <View style={styles.identityHero}>
+            <View style={styles.successIcon}>
+              <Text style={styles.successIconText}>
+                ✓
+              </Text>
+            </View>
+
+            <Text style={styles.title}>
+              Identity created
+            </Text>
+
+            <Text style={styles.subtitle}>
+              Your Keyless credential has been created,
+              protected on this device, and registered
+              with Keyless.
+            </Text>
+
+            <View style={styles.infoCard}>
+              <Text style={styles.infoTitle}>
+                Private credential protected
+              </Text>
+
+              <Text style={styles.infoText}>
+                Your private credential stays on this
+                phone. Only the corresponding public
+                credential is sent to the Keyless service.
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.bottom}>
+            <TouchableOpacity
+              style={styles.primaryButton}
+              onPress={() =>
+                setScreen('protectIdentity')
+              }
+            >
+              <Text style={styles.primaryButtonText}>
+                Continue
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // --------------------------------------------------
+  // CREATE IDENTITY
+  // --------------------------------------------------
+
+  if (screen === 'createIdentity') {
+    return (
+      <SafeAreaView style={styles.container}>
+        <StatusBar style="dark" />
+
+        <View style={styles.content}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() =>
+              setScreen('welcome')
+            }
+            disabled={creating}
+          >
+            <Text style={styles.backText}>
+              ← Back
+            </Text>
+          </TouchableOpacity>
+
+          <View style={styles.identityHero}>
+            <View style={styles.identityIcon}>
+              <Text style={styles.identityIconText}>
+                ◆
+              </Text>
+            </View>
+
+            <Text style={styles.title}>
+              Create your Keyless identity
+            </Text>
+
+            <Text style={styles.subtitle}>
+              Keyless will create a secure credential on
+              this phone. Your private credential stays
+              protected on your device.
+            </Text>
+
+            <View style={styles.infoCard}>
+              <Text style={styles.infoTitle}>
+                Protected on your phone
+              </Text>
+
+              <Text style={styles.infoText}>
+                Your private credential never needs to be
+                sent to Keyless.
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.bottom}>
+            <TouchableOpacity
+              style={[
+                styles.primaryButton,
+                creating && styles.disabledButton,
+              ]}
+              onPress={handleCreateIdentity}
+              disabled={creating}
+            >
+              {creating ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text
+                  style={styles.primaryButtonText}
+                >
+                  Create secure identity
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // --------------------------------------------------
+  // WELCOME
+  // --------------------------------------------------
+
   return (
-    <View style={styles.container}>
-      <Text>Open up App.tsx to start working on your app!</Text>
-      <StatusBar style="auto" />
-    </View>
+    <SafeAreaView style={styles.container}>
+      <StatusBar style="dark" />
+
+      <View style={styles.content}>
+        <View style={styles.logo}>
+          <Text style={styles.logoIcon}>
+            K
+          </Text>
+        </View>
+
+        <Text style={styles.brand}>
+          Keyless
+        </Text>
+
+        <View style={styles.hero}>
+          <Text style={styles.title}>
+            Your phone is your key.
+          </Text>
+
+          <Text style={styles.subtitle}>
+            Sign in to your devices and apps without
+            creating or remembering passwords.
+          </Text>
+        </View>
+
+        <View style={styles.bottom}>
+          <TouchableOpacity
+            style={styles.primaryButton}
+            onPress={() =>
+              setScreen('createIdentity')
+            }
+          >
+            <Text style={styles.primaryButtonText}>
+              Get started
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity>
+            <Text style={styles.secondaryButton}>
+              How Keyless works
+            </Text>
+          </TouchableOpacity>
+
+          <Text style={styles.footer}>
+            Your credentials stay protected on your
+            device.
+          </Text>
+        </View>
+      </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: '#F7F7FA',
+  },
+
+  content: {
+    flex: 1,
+    paddingHorizontal: 28,
+    paddingTop: 45,
+    paddingBottom: 30,
+  },
+
+  logo: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    backgroundColor: '#111111',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+
+  logoIcon: {
+    color: '#FFFFFF',
+    fontSize: 26,
+    fontWeight: '700',
+  },
+
+  brand: {
+    marginTop: 12,
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#111111',
+  },
+
+  hero: {
+    flex: 1,
+    justifyContent: 'center',
+    marginTop: -40,
+  },
+
+  identityHero: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+
+  identityIcon: {
+    width: 68,
+    height: 68,
+    borderRadius: 22,
+    backgroundColor: '#111111',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 28,
+  },
+
+  identityIconText: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '700',
+  },
+
+  successIcon: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: '#E7F8ED',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 28,
+  },
+
+  successIconText: {
+    color: '#169B45',
+    fontSize: 32,
+    fontWeight: '700',
+  },
+
+  smallLabel: {
+    marginBottom: 10,
+    color: '#888892',
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 1,
+  },
+
+  title: {
+    fontSize: 40,
+    lineHeight: 46,
+    fontWeight: '700',
+    letterSpacing: -1.3,
+    color: '#111111',
+  },
+
+  subtitle: {
+    marginTop: 20,
+    fontSize: 18,
+    lineHeight: 27,
+    color: '#66666F',
+  },
+
+  infoCard: {
+    marginTop: 26,
+    padding: 20,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
+  },
+
+  infoTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#111111',
+  },
+
+  infoText: {
+    marginTop: 6,
+    fontSize: 14,
+    lineHeight: 21,
+    color: '#66666F',
+  },
+
+  input: {
+    marginTop: 30,
+    height: 58,
+    paddingHorizontal: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DCDCE2',
+    borderRadius: 16,
+    color: '#111111',
+    fontSize: 15,
+  },
+
+  deviceCard: {
+    marginTop: 26,
+    padding: 20,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
+  },
+
+  deviceLabel: {
+    color: '#888892',
+    fontSize: 12,
+  },
+
+  deviceValue: {
+    marginTop: 4,
+    color: '#111111',
+    fontSize: 17,
+    fontWeight: '600',
+  },
+
+  divider: {
+    height: 1,
+    backgroundColor: '#ECECF0',
+    marginVertical: 16,
+  },
+
+  pendingText: {
+    marginTop: 4,
+    color: '#A16A00',
+    fontSize: 15,
+    fontWeight: '500',
+  },
+
+  bottom: {
+    gap: 18,
+  },
+
+  primaryButton: {
+    height: 58,
+    backgroundColor: '#111111',
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  disabledButton: {
+    opacity: 0.6,
+  },
+
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '600',
+  },
+
+  secondaryButton: {
+    textAlign: 'center',
+    fontSize: 16,
+    fontWeight: '500',
+    color: '#44444C',
+  },
+
+  footer: {
+    marginTop: 8,
+    textAlign: 'center',
+    fontSize: 13,
+    color: '#9999A1',
+  },
+
+  backButton: {
+    alignSelf: 'flex-start',
+  },
+
+  backText: {
+    fontSize: 16,
+    color: '#44444C',
   },
 });

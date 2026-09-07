@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Environment files / secrets
+.env
+.env.*
+!.env.example
+
+# Expo
+.expo/
+**/.expo/
+
+# Builds
+dist/
+build/
+coverage/
+web-build/
+
+# Logs
+*.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# TypeScript
+*.tsbuildinfo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Native generated folders
+**/android/
+**/ios/
+
+# Sensitive certificates / keys
+*.pem
+*.key
+*.jks
+*.p8
+*.p12
+*.mobileprovision
