@@ -1,14 +1,21 @@
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
+
 import nacl from 'tweetnacl';
+
 import {
   fromByteArray,
   toByteArray,
 } from 'base64-js';
 
-const PRIVATE_KEY_NAME = 'keyless_private_key';
-const PUBLIC_KEY_NAME = 'keyless_public_key';
-const CREDENTIAL_ID_NAME = 'keyless_credential_id';
+const PRIVATE_KEY_NAME =
+  'keyless_private_key';
+
+const PUBLIC_KEY_NAME =
+  'keyless_public_key';
+
+const CREDENTIAL_ID_NAME =
+  'keyless_credential_id';
 
 export type KeylessIdentity = {
   credentialId: string;
@@ -20,32 +27,84 @@ export type SignedChallenge = {
   signature: string;
 };
 
-function base64UrlToBytes(value: string): Uint8Array {
-  let base64 = value
-    .replace(/-/g, '+')
-    .replace(/_/g, '/');
+export type PairingSigningContext = {
+  pairingId: string;
+  challenge: string;
+  computerDeviceId: string;
+  computerPublicKey: string;
+};
+
+function base64UrlToBytes(
+  value: string
+): Uint8Array {
+  let base64 =
+    value
+      .replace(/-/g, '+')
+      .replace(/_/g, '/');
 
   const padding =
-    '='.repeat((4 - (base64.length % 4)) % 4);
+    '='.repeat(
+      (4 - (base64.length % 4)) % 4
+    );
 
   base64 += padding;
 
   return toByteArray(base64);
 }
 
+function utf8ToBytes(
+  value: string
+): Uint8Array {
+  return new TextEncoder().encode(
+    value
+  );
+}
+
+function createPairingMessage(
+  context: PairingSigningContext
+): string {
+  return JSON.stringify({
+    type: 'keyless-pairing-v1',
+
+    pairingId:
+      context.pairingId,
+
+    challenge:
+      context.challenge,
+
+    computerDeviceId:
+      context.computerDeviceId,
+
+    computerPublicKey:
+      context.computerPublicKey,
+  });
+}
+
+// --------------------------------------------------
+// CREATE IDENTITY
+// --------------------------------------------------
+
 export async function createKeylessIdentity():
   Promise<KeylessIdentity> {
-
-  const seed = await Crypto.getRandomBytesAsync(32);
+  const seed =
+    await Crypto.getRandomBytesAsync(
+      32
+    );
 
   const keyPair =
-    nacl.sign.keyPair.fromSeed(seed);
+    nacl.sign.keyPair.fromSeed(
+      seed
+    );
 
   const publicKey =
-    fromByteArray(keyPair.publicKey);
+    fromByteArray(
+      keyPair.publicKey
+    );
 
   const privateKey =
-    fromByteArray(keyPair.secretKey);
+    fromByteArray(
+      keyPair.secretKey
+    );
 
   const credentialId =
     Crypto.randomUUID();
@@ -71,21 +130,64 @@ export async function createKeylessIdentity():
   };
 }
 
-export async function hasKeylessIdentity():
-  Promise<boolean> {
+// --------------------------------------------------
+// LOAD EXISTING IDENTITY
+// --------------------------------------------------
+
+export async function getKeylessIdentity():
+  Promise<KeylessIdentity | null> {
+  const credentialId =
+    await SecureStore.getItemAsync(
+      CREDENTIAL_ID_NAME
+    );
+
+  const publicKey =
+    await SecureStore.getItemAsync(
+      PUBLIC_KEY_NAME
+    );
 
   const privateKey =
     await SecureStore.getItemAsync(
       PRIVATE_KEY_NAME
     );
 
-  return privateKey !== null;
+  /*
+   * Treat the identity as valid only if
+   * all three pieces still exist.
+   */
+  if (
+    !credentialId ||
+    !publicKey ||
+    !privateKey
+  ) {
+    return null;
+  }
+
+  return {
+    credentialId,
+    publicKey,
+  };
 }
+
+// --------------------------------------------------
+// CHECK IDENTITY
+// --------------------------------------------------
+
+export async function hasKeylessIdentity():
+  Promise<boolean> {
+  const identity =
+    await getKeylessIdentity();
+
+  return identity !== null;
+}
+
+// --------------------------------------------------
+// OLD CHALLENGE-ONLY SIGNING
+// --------------------------------------------------
 
 export async function signPairingChallenge(
   challenge: string
 ): Promise<SignedChallenge> {
-
   const privateKey =
     await SecureStore.getItemAsync(
       PRIVATE_KEY_NAME
@@ -96,17 +198,24 @@ export async function signPairingChallenge(
       CREDENTIAL_ID_NAME
     );
 
-  if (!privateKey || !credentialId) {
+  if (
+    !privateKey ||
+    !credentialId
+  ) {
     throw new Error(
       'Keyless identity not found on this device.'
     );
   }
 
   const privateKeyBytes =
-    toByteArray(privateKey);
+    toByteArray(
+      privateKey
+    );
 
   const challengeBytes =
-    base64UrlToBytes(challenge);
+    base64UrlToBytes(
+      challenge
+    );
 
   const signature =
     nacl.sign.detached(
@@ -116,6 +225,67 @@ export async function signPairingChallenge(
 
   return {
     credentialId,
-    signature: fromByteArray(signature),
+
+    signature:
+      fromByteArray(
+        signature
+      ),
+  };
+}
+
+// --------------------------------------------------
+// CONTEXT-BOUND PAIRING SIGNING
+// --------------------------------------------------
+
+export async function signPairingContext(
+  context: PairingSigningContext
+): Promise<SignedChallenge> {
+  const privateKey =
+    await SecureStore.getItemAsync(
+      PRIVATE_KEY_NAME
+    );
+
+  const credentialId =
+    await SecureStore.getItemAsync(
+      CREDENTIAL_ID_NAME
+    );
+
+  if (
+    !privateKey ||
+    !credentialId
+  ) {
+    throw new Error(
+      'Keyless identity not found on this device.'
+    );
+  }
+
+  const privateKeyBytes =
+    toByteArray(
+      privateKey
+    );
+
+  const pairingMessage =
+    createPairingMessage(
+      context
+    );
+
+  const messageBytes =
+    utf8ToBytes(
+      pairingMessage
+    );
+
+  const signature =
+    nacl.sign.detached(
+      messageBytes,
+      privateKeyBytes
+    );
+
+  return {
+    credentialId,
+
+    signature:
+      fromByteArray(
+        signature
+      ),
   };
 }

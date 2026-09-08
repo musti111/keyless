@@ -10,9 +10,14 @@ export type RegisterCredentialRequest = {
 export type PairingSession = {
   pairingId: string;
   challenge: string;
+
+  computerDeviceId: string;
   computerName: string;
+  computerPublicKey: string;
+
   createdAt: number;
   expiresAt: number;
+
   status:
     | 'pending'
     | 'approved'
