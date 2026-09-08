@@ -20,7 +20,6 @@ const databasePath =
 export const db =
   new Database(databasePath);
 
-// Better durability/concurrency for our local MVP.
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
@@ -77,6 +76,58 @@ db.exec(`
     credential_id TEXT
   );
 
+  /*
+   * Real Keyless sign-in requests.
+   *
+   * Example:
+   *
+   * DemoApp on Mustafa's PC
+   *      ↓
+   * backend creates auth request
+   *      ↓
+   * phone receives request
+   *      ↓
+   * biometric verification
+   *      ↓
+   * phone signs challenge
+   *      ↓
+   * backend marks request approved
+   */
+  CREATE TABLE IF NOT EXISTS auth_sessions (
+    auth_id TEXT PRIMARY KEY,
+
+    challenge TEXT NOT NULL,
+
+    credential_id TEXT NOT NULL,
+    computer_device_id TEXT NOT NULL,
+
+    app_id TEXT NOT NULL,
+    app_name TEXT NOT NULL,
+
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+
+    status TEXT NOT NULL
+      CHECK (
+        status IN (
+          'pending',
+          'approved',
+          'denied',
+          'expired'
+        )
+      ),
+
+    approved_at INTEGER,
+
+    FOREIGN KEY (
+      credential_id
+    )
+      REFERENCES credentials (
+        credential_id
+      )
+      ON DELETE CASCADE
+  );
+
   CREATE INDEX IF NOT EXISTS idx_pairing_status
     ON pairing_sessions(status);
 
@@ -85,6 +136,18 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_trusted_computer
     ON trusted_computers(computer_device_id);
+
+  CREATE INDEX IF NOT EXISTS idx_auth_credential
+    ON auth_sessions(credential_id);
+
+  CREATE INDEX IF NOT EXISTS idx_auth_computer
+    ON auth_sessions(computer_device_id);
+
+  CREATE INDEX IF NOT EXISTS idx_auth_status
+    ON auth_sessions(status);
+
+  CREATE INDEX IF NOT EXISTS idx_auth_expires
+    ON auth_sessions(expires_at);
 `);
 
 console.log(

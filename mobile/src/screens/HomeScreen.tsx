@@ -1,6 +1,8 @@
 import { StatusBar } from 'expo-status-bar';
+import { useEffect, useState } from 'react';
 
 import {
+  ActivityIndicator,
   SafeAreaView,
   StyleSheet,
   Text,
@@ -8,113 +10,528 @@ import {
   View,
 } from 'react-native';
 
+import {
+  AuthSession,
+  getPendingAuthRequests,
+} from '../api/keyless';
+
+import {
+  getKeylessIdentity,
+} from '../crypto/identity';
+
 type Props = {
   computerName?: string;
   computerDeviceId?: string;
+
   onConnectComputer: () => void;
+
+  onReviewSignIn: (
+    request: AuthSession
+  ) => void;
 };
 
 export default function HomeScreen({
   computerName,
   computerDeviceId,
   onConnectComputer,
+  onReviewSignIn,
 }: Props) {
   const hasComputer =
-    Boolean(computerName && computerDeviceId);
+    Boolean(
+      computerName &&
+      computerDeviceId
+    );
+
+  const [
+    pendingAuth,
+    setPendingAuth,
+  ] =
+    useState<AuthSession | null>(
+      null
+    );
+
+  const [
+    checkingRequests,
+    setCheckingRequests,
+  ] =
+    useState(true);
+
+  // --------------------------------------------------
+  // CHECK FOR PENDING SIGN-IN REQUESTS
+  // --------------------------------------------------
+
+  useEffect(() => {
+    let active = true;
+
+    async function checkPendingRequests() {
+      try {
+        const identity =
+          await getKeylessIdentity();
+
+        if (!identity) {
+          if (active) {
+            setPendingAuth(null);
+            setCheckingRequests(
+              false
+            );
+          }
+
+          return;
+        }
+
+        const requests =
+          await getPendingAuthRequests(
+            identity.credentialId
+          );
+
+        if (!active) {
+          return;
+        }
+
+        const latestRequest =
+          requests.length > 0
+            ? requests[0]
+            : null;
+
+        setPendingAuth(
+          latestRequest
+        );
+      } catch (error) {
+        console.warn(
+          'Could not check pending sign-in requests:',
+          error
+        );
+      } finally {
+        if (active) {
+          setCheckingRequests(
+            false
+          );
+        }
+      }
+    }
+
+    checkPendingRequests();
+
+    const interval =
+      setInterval(
+        checkPendingRequests,
+        3000
+      );
+
+    return () => {
+      active = false;
+
+      clearInterval(
+        interval
+      );
+    };
+  }, []);
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView
+      style={styles.container}
+    >
       <StatusBar style="dark" />
 
-      <View style={styles.content}>
-        {/* Header */}
-        <View style={styles.header}>
+      <View
+        style={styles.content}
+      >
+        {/* HEADER */}
+
+        <View
+          style={styles.header}
+        >
           <View>
-            <Text style={styles.brand}>
+            <Text
+              style={styles.brand}
+            >
               Keyless
             </Text>
 
-            <Text style={styles.headerSubtitle}>
+            <Text
+              style={
+                styles.headerSubtitle
+              }
+            >
               Your secure identity
             </Text>
           </View>
 
           <TouchableOpacity
-            style={styles.profileButton}
+            style={
+              styles.profileButton
+            }
             onPress={() => {
-              // Settings/profile comes later.
+              // Settings later.
             }}
           >
-            <Text style={styles.profileText}>
+            <Text
+              style={
+                styles.profileText
+              }
+            >
               M
             </Text>
           </TouchableOpacity>
         </View>
 
-        {/* Identity card */}
-        <View style={styles.identityCard}>
-          <View style={styles.identityIcon}>
-            <Text style={styles.identityIconText}>
+        {/* IDENTITY */}
+
+        <View
+          style={styles.identityCard}
+        >
+          <View
+            style={
+              styles.identityIcon
+            }
+          >
+            <Text
+              style={
+                styles.identityIconText
+              }
+            >
               K
             </Text>
           </View>
 
-          <View style={styles.identityText}>
-            <Text style={styles.identityLabel}>
+          <View
+            style={
+              styles.identityText
+            }
+          >
+            <Text
+              style={
+                styles.identityLabel
+              }
+            >
               KEYLESS IDENTITY
             </Text>
 
-            <Text style={styles.identityTitle}>
+            <Text
+              style={
+                styles.identityTitle
+              }
+            >
               Ready to sign in
             </Text>
 
-            <Text style={styles.identitySubtitle}>
-              Your credential is protected on
-              this phone.
+            <Text
+              style={
+                styles.identitySubtitle
+              }
+            >
+              Your credential is
+              protected on this phone.
             </Text>
           </View>
 
-          <View style={styles.statusBadge}>
-            <View style={styles.statusDot} />
+          <View
+            style={
+              styles.statusBadge
+            }
+          >
+            <View
+              style={
+                styles.statusDot
+              }
+            />
 
-            <Text style={styles.statusText}>
+            <Text
+              style={
+                styles.statusText
+              }
+            >
               Active
             </Text>
           </View>
         </View>
 
-        {/* Trusted computers */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>
+        {/* SIGN-IN REQUESTS */}
+
+        <View
+          style={
+            styles.sectionHeader
+          }
+        >
+          <Text
+            style={
+              styles.sectionTitle
+            }
+          >
+            Sign-in requests
+          </Text>
+
+          <Text
+            style={
+              styles.sectionSubtitle
+            }
+          >
+            Requests waiting for your
+            approval.
+          </Text>
+        </View>
+
+        {checkingRequests &&
+        !pendingAuth ? (
+          <View
+            style={
+              styles.requestLoadingCard
+            }
+          >
+            <ActivityIndicator
+              size="small"
+              color="#111111"
+            />
+
+            <Text
+              style={
+                styles.requestLoadingText
+              }
+            >
+              Checking for requests...
+            </Text>
+          </View>
+        ) : pendingAuth ? (
+          <View
+            style={
+              styles.requestCard
+            }
+          >
+            <View
+              style={
+                styles.requestTop
+              }
+            >
+              <View
+                style={
+                  styles.appIcon
+                }
+              >
+                <Text
+                  style={
+                    styles.appIconText
+                  }
+                >
+                  D
+                </Text>
+              </View>
+
+              <View
+                style={
+                  styles.requestInfo
+                }
+              >
+                <Text
+                  style={
+                    styles.requestLabel
+                  }
+                >
+                  SIGN-IN REQUEST
+                </Text>
+
+                <Text
+                  style={
+                    styles.requestApp
+                  }
+                >
+                  {
+                    pendingAuth.appName
+                  }
+                </Text>
+
+                <Text
+                  style={
+                    styles.requestComputer
+                  }
+                >
+                  from{' '}
+                  {
+                    pendingAuth.computerName
+                  }
+                </Text>
+              </View>
+
+              <View
+                style={
+                  styles.pendingBadge
+                }
+              >
+                <View
+                  style={
+                    styles.pendingDot
+                  }
+                />
+
+                <Text
+                  style={
+                    styles.pendingBadgeText
+                  }
+                >
+                  Pending
+                </Text>
+              </View>
+            </View>
+
+            <View
+              style={
+                styles.requestDivider
+              }
+            />
+
+            <Text
+              style={
+                styles.requestDescription
+              }
+            >
+              {
+                pendingAuth.appName
+              }{' '}
+              is requesting permission
+              to sign you in using
+              Keyless.
+            </Text>
+
+            <TouchableOpacity
+              style={
+                styles.reviewButton
+              }
+              onPress={() =>
+                onReviewSignIn(
+                  pendingAuth
+                )
+              }
+            >
+              <Text
+                style={
+                  styles.reviewButtonText
+                }
+              >
+                Review sign-in
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View
+            style={
+              styles.noRequestCard
+            }
+          >
+            <View
+              style={
+                styles.noRequestIcon
+              }
+            >
+              <Text
+                style={
+                  styles.noRequestIconText
+                }
+              >
+                ✓
+              </Text>
+            </View>
+
+            <View
+              style={
+                styles.noRequestContent
+              }
+            >
+              <Text
+                style={
+                  styles.noRequestTitle
+                }
+              >
+                No pending requests
+              </Text>
+
+              <Text
+                style={
+                  styles.noRequestText
+                }
+              >
+                New sign-in requests
+                will appear here.
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {/* TRUSTED COMPUTERS */}
+
+        <View
+          style={
+            styles.computerSection
+          }
+        >
+          <Text
+            style={
+              styles.sectionTitle
+            }
+          >
             Trusted computers
           </Text>
 
-          <Text style={styles.sectionSubtitle}>
+          <Text
+            style={
+              styles.sectionSubtitle
+            }
+          >
             Computers connected to your
             Keyless identity.
           </Text>
         </View>
 
         {hasComputer ? (
-          <View style={styles.computerCard}>
-            <View style={styles.computerTop}>
-              <View style={styles.computerIcon}>
-                <Text style={styles.computerIconText}>
+          <View
+            style={
+              styles.computerCard
+            }
+          >
+            <View
+              style={
+                styles.computerTop
+              }
+            >
+              <View
+                style={
+                  styles.computerIcon
+                }
+              >
+                <Text
+                  style={
+                    styles.computerIconText
+                  }
+                >
                   PC
                 </Text>
               </View>
 
-              <View style={styles.computerInfo}>
-                <Text style={styles.computerName}>
+              <View
+                style={
+                  styles.computerInfo
+                }
+              >
+                <Text
+                  style={
+                    styles.computerName
+                  }
+                >
                   {computerName}
                 </Text>
 
-                <Text style={styles.connectedText}>
+                <Text
+                  style={
+                    styles.connectedText
+                  }
+                >
                   Connected
                 </Text>
               </View>
 
-              <View style={styles.connectedBadge}>
+              <View
+                style={
+                  styles.connectedBadge
+                }
+              >
                 <Text
                   style={
                     styles.connectedBadgeText
@@ -125,9 +542,15 @@ export default function HomeScreen({
               </View>
             </View>
 
-            <View style={styles.divider} />
+            <View
+              style={styles.divider}
+            />
 
-            <Text style={styles.deviceLabel}>
+            <Text
+              style={
+                styles.deviceLabel
+              }
+            >
               Device ID
             </Text>
 
@@ -139,33 +562,61 @@ export default function HomeScreen({
             </Text>
           </View>
         ) : (
-          <View style={styles.emptyCard}>
-            <View style={styles.emptyIcon}>
-              <Text style={styles.emptyIconText}>
+          <View
+            style={styles.emptyCard}
+          >
+            <View
+              style={
+                styles.emptyIcon
+              }
+            >
+              <Text
+                style={
+                  styles.emptyIconText
+                }
+              >
                 PC
               </Text>
             </View>
 
-            <Text style={styles.emptyTitle}>
+            <Text
+              style={
+                styles.emptyTitle
+              }
+            >
               No computers connected
             </Text>
 
-            <Text style={styles.emptyText}>
-              Connect a computer to start
-              signing in with Keyless.
+            <Text
+              style={
+                styles.emptyText
+              }
+            >
+              Connect a computer to
+              start signing in with
+              Keyless.
             </Text>
           </View>
         )}
 
-        <View style={styles.spacer} />
+        <View
+          style={styles.spacer}
+        />
 
-        {/* Add another computer */}
+        {/* ADD COMPUTER */}
+
         <TouchableOpacity
-          style={styles.connectButton}
-          onPress={onConnectComputer}
+          style={
+            styles.connectButton
+          }
+          onPress={
+            onConnectComputer
+          }
         >
           <View
-            style={styles.connectButtonIcon}
+            style={
+              styles.connectButtonIcon
+            }
           >
             <Text
               style={
@@ -177,10 +628,14 @@ export default function HomeScreen({
           </View>
 
           <View
-            style={styles.connectButtonContent}
+            style={
+              styles.connectButtonContent
+            }
           >
             <Text
-              style={styles.connectButtonTitle}
+              style={
+                styles.connectButtonTitle
+              }
             >
               Connect a computer
             </Text>
@@ -190,19 +645,17 @@ export default function HomeScreen({
                 styles.connectButtonSubtitle
               }
             >
-              Scan a Keyless pairing code
+              Scan a Keyless pairing
+              code
             </Text>
           </View>
 
-          <Text style={styles.arrow}>
+          <Text
+            style={styles.arrow}
+          >
             ›
           </Text>
         </TouchableOpacity>
-
-        <Text style={styles.footerText}>
-          Sign-in requests will appear here
-          once we add DemoApp authentication.
-        </Text>
       </View>
     </SafeAreaView>
   );
@@ -219,13 +672,14 @@ const styles =
       flex: 1,
       paddingHorizontal: 24,
       paddingTop: 24,
-      paddingBottom: 28,
+      paddingBottom: 24,
     },
 
     header: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
+      justifyContent:
+        'space-between',
     },
 
     brand: {
@@ -257,8 +711,8 @@ const styles =
     },
 
     identityCard: {
-      marginTop: 30,
-      padding: 20,
+      marginTop: 24,
+      padding: 18,
       borderRadius: 22,
       backgroundColor: '#111111',
       flexDirection: 'row',
@@ -266,8 +720,8 @@ const styles =
     },
 
     identityIcon: {
-      width: 48,
-      height: 48,
+      width: 46,
+      height: 46,
       borderRadius: 15,
       backgroundColor: '#FFFFFF',
       alignItems: 'center',
@@ -276,18 +730,18 @@ const styles =
 
     identityIconText: {
       color: '#111111',
-      fontSize: 21,
+      fontSize: 20,
       fontWeight: '700',
     },
 
     identityText: {
       flex: 1,
-      marginLeft: 15,
+      marginLeft: 14,
     },
 
     identityLabel: {
       color: '#AFAFB7',
-      fontSize: 10,
+      fontSize: 9,
       fontWeight: '600',
       letterSpacing: 1,
     },
@@ -295,25 +749,24 @@ const styles =
     identityTitle: {
       marginTop: 4,
       color: '#FFFFFF',
-      fontSize: 17,
+      fontSize: 16,
       fontWeight: '600',
     },
 
     identitySubtitle: {
-      marginTop: 4,
+      marginTop: 3,
       color: '#BDBDC5',
-      fontSize: 12,
-      lineHeight: 17,
+      fontSize: 11,
     },
 
     statusBadge: {
-      paddingHorizontal: 10,
-      paddingVertical: 7,
+      paddingHorizontal: 9,
+      paddingVertical: 6,
       borderRadius: 20,
       backgroundColor: '#242426',
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
+      gap: 5,
     },
 
     statusDot: {
@@ -325,32 +778,200 @@ const styles =
 
     statusText: {
       color: '#FFFFFF',
-      fontSize: 11,
+      fontSize: 10,
       fontWeight: '500',
     },
 
     sectionHeader: {
-      marginTop: 34,
+      marginTop: 27,
+    },
+
+    computerSection: {
+      marginTop: 26,
     },
 
     sectionTitle: {
       color: '#111111',
-      fontSize: 22,
+      fontSize: 20,
       fontWeight: '700',
       letterSpacing: -0.4,
     },
 
     sectionSubtitle: {
-      marginTop: 5,
+      marginTop: 4,
       color: '#777780',
+      fontSize: 13,
+    },
+
+    requestLoadingCard: {
+      marginTop: 14,
+      minHeight: 72,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: '#E2E2E7',
+      backgroundColor: '#FFFFFF',
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 10,
+    },
+
+    requestLoadingText: {
+      color: '#777780',
+      fontSize: 13,
+    },
+
+    requestCard: {
+      marginTop: 14,
+      padding: 17,
+      borderRadius: 20,
+      backgroundColor: '#FFFFFF',
+      borderWidth: 1,
+      borderColor: '#DCDCE2',
+    },
+
+    requestTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+
+    appIcon: {
+      width: 48,
+      height: 48,
+      borderRadius: 15,
+      backgroundColor: '#111111',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+
+    appIconText: {
+      color: '#FFFFFF',
+      fontSize: 19,
+      fontWeight: '700',
+    },
+
+    requestInfo: {
+      flex: 1,
+      marginLeft: 13,
+    },
+
+    requestLabel: {
+      color: '#9999A1',
+      fontSize: 9,
+      fontWeight: '600',
+      letterSpacing: 0.8,
+    },
+
+    requestApp: {
+      marginTop: 3,
+      color: '#111111',
+      fontSize: 17,
+      fontWeight: '700',
+    },
+
+    requestComputer: {
+      marginTop: 2,
+      color: '#777780',
+      fontSize: 12,
+    },
+
+    pendingBadge: {
+      paddingHorizontal: 9,
+      paddingVertical: 6,
+      borderRadius: 18,
+      backgroundColor: '#FFF4D8',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+
+    pendingDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: '#A16A00',
+    },
+
+    pendingBadgeText: {
+      color: '#8A5B00',
+      fontSize: 10,
+      fontWeight: '600',
+    },
+
+    requestDivider: {
+      height: 1,
+      backgroundColor: '#ECECF0',
+      marginVertical: 14,
+    },
+
+    requestDescription: {
+      color: '#66666F',
+      fontSize: 13,
+      lineHeight: 19,
+    },
+
+    reviewButton: {
+      marginTop: 14,
+      height: 46,
+      borderRadius: 14,
+      backgroundColor: '#111111',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+
+    reviewButtonText: {
+      color: '#FFFFFF',
       fontSize: 14,
-      lineHeight: 20,
+      fontWeight: '600',
+    },
+
+    noRequestCard: {
+      marginTop: 14,
+      minHeight: 72,
+      paddingHorizontal: 16,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: '#E2E2E7',
+      backgroundColor: '#FFFFFF',
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+
+    noRequestIcon: {
+      width: 38,
+      height: 38,
+      borderRadius: 13,
+      backgroundColor: '#E7F8ED',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+
+    noRequestIconText: {
+      color: '#169B45',
+      fontSize: 16,
+      fontWeight: '700',
+    },
+
+    noRequestContent: {
+      marginLeft: 12,
+    },
+
+    noRequestTitle: {
+      color: '#111111',
+      fontSize: 14,
+      fontWeight: '600',
+    },
+
+    noRequestText: {
+      marginTop: 3,
+      color: '#888892',
+      fontSize: 12,
     },
 
     computerCard: {
-      marginTop: 18,
-      padding: 19,
-      borderRadius: 20,
+      marginTop: 14,
+      padding: 16,
+      borderRadius: 18,
       borderWidth: 1,
       borderColor: '#E2E2E7',
       backgroundColor: '#FFFFFF',
@@ -362,9 +983,9 @@ const styles =
     },
 
     computerIcon: {
-      width: 50,
-      height: 50,
-      borderRadius: 16,
+      width: 44,
+      height: 44,
+      borderRadius: 14,
       backgroundColor: '#111111',
       alignItems: 'center',
       justifyContent: 'center',
@@ -372,31 +993,31 @@ const styles =
 
     computerIconText: {
       color: '#FFFFFF',
-      fontSize: 14,
+      fontSize: 13,
       fontWeight: '700',
     },
 
     computerInfo: {
       flex: 1,
-      marginLeft: 14,
+      marginLeft: 12,
     },
 
     computerName: {
       color: '#111111',
-      fontSize: 17,
+      fontSize: 16,
       fontWeight: '600',
     },
 
     connectedText: {
       marginTop: 3,
       color: '#777780',
-      fontSize: 13,
+      fontSize: 12,
     },
 
     connectedBadge: {
-      width: 30,
-      height: 30,
-      borderRadius: 15,
+      width: 28,
+      height: 28,
+      borderRadius: 14,
       backgroundColor: '#E7F8ED',
       alignItems: 'center',
       justifyContent: 'center',
@@ -404,31 +1025,31 @@ const styles =
 
     connectedBadgeText: {
       color: '#169B45',
-      fontSize: 15,
+      fontSize: 14,
       fontWeight: '700',
     },
 
     divider: {
       height: 1,
-      marginVertical: 16,
+      marginVertical: 13,
       backgroundColor: '#ECECF0',
     },
 
     deviceLabel: {
       color: '#9999A1',
-      fontSize: 11,
+      fontSize: 10,
     },
 
     deviceId: {
-      marginTop: 5,
+      marginTop: 4,
       color: '#55555D',
-      fontSize: 12,
+      fontSize: 11,
     },
 
     emptyCard: {
-      marginTop: 18,
-      padding: 25,
-      borderRadius: 20,
+      marginTop: 14,
+      padding: 20,
+      borderRadius: 18,
       borderWidth: 1,
       borderColor: '#E2E2E7',
       backgroundColor: '#FFFFFF',
@@ -436,9 +1057,9 @@ const styles =
     },
 
     emptyIcon: {
-      width: 50,
-      height: 50,
-      borderRadius: 16,
+      width: 46,
+      height: 46,
+      borderRadius: 15,
       backgroundColor: '#EEEEF2',
       alignItems: 'center',
       justifyContent: 'center',
@@ -446,33 +1067,33 @@ const styles =
 
     emptyIconText: {
       color: '#55555D',
-      fontSize: 14,
+      fontSize: 13,
       fontWeight: '700',
     },
 
     emptyTitle: {
-      marginTop: 14,
+      marginTop: 12,
       color: '#111111',
-      fontSize: 16,
+      fontSize: 15,
       fontWeight: '600',
     },
 
     emptyText: {
-      marginTop: 6,
+      marginTop: 5,
       color: '#777780',
-      fontSize: 13,
-      lineHeight: 19,
+      fontSize: 12,
       textAlign: 'center',
     },
 
     spacer: {
       flex: 1,
+      minHeight: 16,
     },
 
     connectButton: {
-      minHeight: 72,
-      paddingHorizontal: 16,
-      borderRadius: 18,
+      minHeight: 66,
+      paddingHorizontal: 15,
+      borderRadius: 17,
       backgroundColor: '#FFFFFF',
       borderWidth: 1,
       borderColor: '#E2E2E7',
@@ -481,9 +1102,9 @@ const styles =
     },
 
     connectButtonIcon: {
-      width: 40,
-      height: 40,
-      borderRadius: 13,
+      width: 38,
+      height: 38,
+      borderRadius: 12,
       backgroundColor: '#111111',
       alignItems: 'center',
       justifyContent: 'center',
@@ -491,39 +1112,29 @@ const styles =
 
     connectButtonIconText: {
       color: '#FFFFFF',
-      fontSize: 23,
-      fontWeight: '400',
+      fontSize: 21,
     },
 
     connectButtonContent: {
       flex: 1,
-      marginLeft: 13,
+      marginLeft: 12,
     },
 
     connectButtonTitle: {
       color: '#111111',
-      fontSize: 15,
+      fontSize: 14,
       fontWeight: '600',
     },
 
     connectButtonSubtitle: {
-      marginTop: 3,
+      marginTop: 2,
       color: '#888892',
-      fontSize: 12,
+      fontSize: 11,
     },
 
     arrow: {
       color: '#55555D',
-      fontSize: 27,
+      fontSize: 25,
       fontWeight: '300',
-    },
-
-    footerText: {
-      marginTop: 18,
-      paddingHorizontal: 10,
-      color: '#9999A1',
-      fontSize: 12,
-      lineHeight: 18,
-      textAlign: 'center',
     },
   });

@@ -18,18 +18,24 @@ import {
   createKeylessIdentity,
   getKeylessIdentity,
   hasKeylessIdentity,
+  signAuthContext,
   signPairingContext,
 } from './src/crypto/identity';
 
 import {
+  approveAuthRequest,
   approvePairing,
+  AuthSession,
+  getAuthSession,
   getPairingSession,
   PairingSession,
   registerCredential,
 } from './src/api/keyless';
 
 import PairingScanner from './src/components/PairingScanner';
+
 import HomeScreen from './src/screens/HomeScreen';
+import SignInRequestScreen from './src/screens/SignInRequestScreen';
 
 import {
   addTrustedComputer,
@@ -47,7 +53,8 @@ type Screen =
   | 'scanPairing'
   | 'pairConfirm'
   | 'pairingSuccess'
-  | 'home';
+  | 'home'
+  | 'signInRequest';
 
 export default function App() {
   const [screen, setScreen] =
@@ -60,6 +67,9 @@ export default function App() {
     useState(false);
 
   const [approvingPairing, setApprovingPairing] =
+    useState(false);
+
+  const [approvingAuth, setApprovingAuth] =
     useState(false);
 
   const [pairingId, setPairingId] =
@@ -78,9 +88,14 @@ export default function App() {
     setTrustedComputers,
   ] = useState<TrustedComputer[]>([]);
 
-  // --------------------------------------------------
+  const [
+    selectedAuthRequest,
+    setSelectedAuthRequest,
+  ] = useState<AuthSession | null>(null);
+
+  // ==================================================
   // LOAD EXISTING KEYLESS STATE
-  // --------------------------------------------------
+  // ==================================================
 
   useEffect(() => {
     async function bootstrapKeyless() {
@@ -97,36 +112,15 @@ export default function App() {
           savedState.trustedComputers
         );
 
-        /*
-         * If this phone has already completed
-         * Keyless setup and still has its
-         * cryptographic identity in SecureStore,
-         * open directly to Home.
-         */
         if (
           savedState.setupComplete &&
           identityExists
         ) {
-          /*
-           * Load the EXISTING public credential
-           * from SecureStore.
-           *
-           * No new private key is generated here.
-           */
           const identity =
             await getKeylessIdentity();
 
           if (identity) {
             try {
-              /*
-               * Re-register the public credential
-               * with the backend.
-               *
-               * This allows the backend to recover
-               * after a restart/database reset
-               * without forcing the phone to create
-               * a new cryptographic identity.
-               */
               await registerCredential({
                 credentialId:
                   identity.credentialId,
@@ -142,10 +136,6 @@ export default function App() {
                 'Existing Keyless credential registered with backend'
               );
             } catch (error) {
-              /*
-               * We still allow the app to open.
-               * The backend may simply be offline.
-               */
               console.warn(
                 'Could not register existing credential with backend:',
                 error
@@ -170,9 +160,9 @@ export default function App() {
     bootstrapKeyless();
   }, []);
 
-  // --------------------------------------------------
+  // ==================================================
   // CREATE PHONE IDENTITY
-  // --------------------------------------------------
+  // ==================================================
 
   async function handleCreateIdentity() {
     try {
@@ -188,11 +178,6 @@ export default function App() {
       console.log(
         'Credential ID:',
         identity.credentialId
-      );
-
-      console.log(
-        'Public Key:',
-        identity.publicKey
       );
 
       const result =
@@ -229,9 +214,9 @@ export default function App() {
     }
   }
 
-  // --------------------------------------------------
+  // ==================================================
   // BIOMETRIC VERIFICATION
-  // --------------------------------------------------
+  // ==================================================
 
   async function verifyBiometric(
     message = 'Verify your identity for Keyless'
@@ -300,9 +285,9 @@ export default function App() {
     }
   }
 
-  // --------------------------------------------------
+  // ==================================================
   // HOME
-  // --------------------------------------------------
+  // ==================================================
 
   function handleConnectComputerFromHome() {
     setPairingId('');
@@ -329,9 +314,228 @@ export default function App() {
     );
   }
 
-  // --------------------------------------------------
+  // ==================================================
+  // REVIEW SIGN-IN REQUEST
+  // ==================================================
+
+  function handleReviewSignIn(
+    request: AuthSession
+  ) {
+    setSelectedAuthRequest(
+      request
+    );
+
+    setScreen(
+      'signInRequest'
+    );
+  }
+
+  function handleBackFromSignInRequest() {
+    if (approvingAuth) {
+      return;
+    }
+
+    setSelectedAuthRequest(
+      null
+    );
+
+    setScreen('home');
+  }
+
+  // ==================================================
+  // APPROVE SIGN-IN REQUEST
+  // ==================================================
+
+  async function handleApproveSignIn() {
+    if (!selectedAuthRequest) {
+      return;
+    }
+
+    try {
+      setApprovingAuth(true);
+
+      /*
+       * Fetch the request again before
+       * biometric approval.
+       *
+       * This makes sure we aren't signing
+       * an old request that has already
+       * expired or changed status.
+       */
+      const currentRequest =
+        await getAuthSession(
+          selectedAuthRequest.authId
+        );
+
+      if (
+        currentRequest.status ===
+        'expired'
+      ) {
+        Alert.alert(
+          'Sign-in expired',
+          'This sign-in request has expired. Start a new request from DemoApp.'
+        );
+
+        setSelectedAuthRequest(
+          null
+        );
+
+        setScreen('home');
+
+        return;
+      }
+
+      if (
+        currentRequest.status !==
+        'pending'
+      ) {
+        Alert.alert(
+          'Sign-in unavailable',
+          `This sign-in request is already ${currentRequest.status}.`
+        );
+
+        setSelectedAuthRequest(
+          null
+        );
+
+        setScreen('home');
+
+        return;
+      }
+
+      /*
+       * The backend supplies the public key
+       * that was saved when this computer
+       * became trusted.
+       */
+      if (
+        !currentRequest.computerPublicKey
+      ) {
+        throw new Error(
+          'Trusted computer public key is missing.'
+        );
+      }
+
+      /*
+       * Ask the operating system to verify
+       * the person holding this phone.
+       *
+       * Keyless never receives fingerprint
+       * or face data.
+       */
+      const verified =
+        await verifyBiometric(
+          `Sign in to ${currentRequest.appName}`
+        );
+
+      if (!verified) {
+        return;
+      }
+
+      /*
+       * Sign the entire authentication
+       * context using the phone's Keyless
+       * private credential.
+       *
+       * The signature is bound to:
+       *
+       * - auth request ID
+       * - random challenge
+       * - computer device ID
+       * - computer public key
+       * - application ID
+       * - application name
+       */
+      const signed =
+        await signAuthContext({
+          authId:
+            currentRequest.authId,
+
+          challenge:
+            currentRequest.challenge,
+
+          computerDeviceId:
+            currentRequest.computerDeviceId,
+
+          computerPublicKey:
+            currentRequest.computerPublicKey,
+
+          appId:
+            currentRequest.appId,
+
+          appName:
+            currentRequest.appName,
+        });
+
+      console.log(
+        'Context-bound authentication request signed by phone'
+      );
+
+      /*
+       * Send the signature to the backend.
+       *
+       * The backend reconstructs the exact
+       * same message and verifies it using
+       * the phone's registered public key.
+       */
+      const result =
+        await approveAuthRequest(
+          currentRequest.authId,
+          signed.credentialId,
+          signed.signature
+        );
+
+      console.log(
+        'Authentication approved:',
+        result
+      );
+
+      Alert.alert(
+        'Sign-in approved',
+        `${currentRequest.appName} can now complete sign-in on ${currentRequest.computerName}.`
+      );
+
+      setSelectedAuthRequest(
+        null
+      );
+
+      setScreen('home');
+    } catch (error) {
+      console.error(
+        'Authentication approval failed:',
+        error
+      );
+
+      Alert.alert(
+        'Could not approve sign-in',
+        'Keyless could not securely approve this sign-in request. The request may have expired or the backend may be unavailable.'
+      );
+    } finally {
+      setApprovingAuth(false);
+    }
+  }
+
+  // ==================================================
+  // DENY SIGN-IN
+  // ==================================================
+
+  function handleTemporaryDeny() {
+    /*
+     * We have not created the real
+     * /deny backend endpoint yet.
+     *
+     * Do not pretend the request has
+     * actually been denied.
+     */
+    Alert.alert(
+      'Deny not connected yet',
+      'The deny screen is ready, but the backend deny endpoint has not been added yet.'
+    );
+  }
+
+  // ==================================================
   // MANUAL PAIRING LOOKUP
-  // --------------------------------------------------
+  // ==================================================
 
   async function handleFindPairing() {
     const cleanPairingId =
@@ -400,9 +604,9 @@ export default function App() {
     }
   }
 
-  // --------------------------------------------------
+  // ==================================================
   // QR PAIRING LOOKUP
-  // --------------------------------------------------
+  // ==================================================
 
   async function handleScannedPairing(
     scannedPairingId: string
@@ -477,9 +681,9 @@ export default function App() {
     }
   }
 
-  // --------------------------------------------------
+  // ==================================================
   // APPROVE PAIRING
-  // --------------------------------------------------
+  // ==================================================
 
   async function handleApprovePairing() {
     if (!pairingSession) {
@@ -500,17 +704,6 @@ export default function App() {
         return;
       }
 
-      /*
-       * The phone signs the ENTIRE
-       * pairing context.
-       *
-       * This binds approval to:
-       *
-       * - pairing session
-       * - random challenge
-       * - computer device ID
-       * - computer public key
-       */
       const signed =
         await signPairingContext({
           pairingId:
@@ -542,11 +735,6 @@ export default function App() {
         result
       );
 
-      /*
-       * Save the trusted computer locally.
-       *
-       * This contains no private keys.
-       */
       const trustedComputer: TrustedComputer = {
         computerName:
           pairingSession.computerName,
@@ -559,10 +747,6 @@ export default function App() {
         trustedComputer
       );
 
-      /*
-       * Update the current React state
-       * immediately as well.
-       */
       setTrustedComputers(
         (current) => {
           const withoutDuplicate =
@@ -599,9 +783,9 @@ export default function App() {
     }
   }
 
-  // --------------------------------------------------
-  // APP STARTUP LOADING
-  // --------------------------------------------------
+  // ==================================================
+  // STARTUP LOADING
+  // ==================================================
 
   if (screen === null) {
     return (
@@ -628,9 +812,39 @@ export default function App() {
     );
   }
 
-  // --------------------------------------------------
-  // HOME SCREEN
-  // --------------------------------------------------
+  // ==================================================
+  // SIGN-IN REQUEST
+  // ==================================================
+
+  if (
+    screen ===
+      'signInRequest' &&
+    selectedAuthRequest
+  ) {
+    return (
+      <SignInRequestScreen
+        request={
+          selectedAuthRequest
+        }
+        approving={
+          approvingAuth
+        }
+        onApprove={
+          handleApproveSignIn
+        }
+        onDeny={
+          handleTemporaryDeny
+        }
+        onBack={
+          handleBackFromSignInRequest
+        }
+      />
+    );
+  }
+
+  // ==================================================
+  // HOME
+  // ==================================================
 
   if (screen === 'home') {
     const trustedComputer =
@@ -652,13 +866,16 @@ export default function App() {
         onConnectComputer={
           handleConnectComputerFromHome
         }
+        onReviewSignIn={
+          handleReviewSignIn
+        }
       />
     );
   }
 
-  // --------------------------------------------------
+  // ==================================================
   // QR SCANNER
-  // --------------------------------------------------
+  // ==================================================
 
   if (
     screen === 'scanPairing'
@@ -677,9 +894,9 @@ export default function App() {
     );
   }
 
-  // --------------------------------------------------
+  // ==================================================
   // PAIRING SUCCESS
-  // --------------------------------------------------
+  // ==================================================
 
   if (
     screen ===
@@ -785,9 +1002,9 @@ export default function App() {
     );
   }
 
-  // --------------------------------------------------
+  // ==================================================
   // PAIRING CONFIRMATION
-  // --------------------------------------------------
+  // ==================================================
 
   if (
     screen ===
@@ -913,9 +1130,7 @@ export default function App() {
                   style={
                     styles.deviceIdText
                   }
-                  numberOfLines={
-                    1
-                  }
+                  numberOfLines={1}
                 >
                   {
                     pairingSession.computerDeviceId
@@ -1032,9 +1247,9 @@ export default function App() {
     );
   }
 
-  // --------------------------------------------------
+  // ==================================================
   // CONNECT COMPUTER
-  // --------------------------------------------------
+  // ==================================================
 
   if (
     screen ===
@@ -1246,9 +1461,9 @@ export default function App() {
     );
   }
 
-  // --------------------------------------------------
+  // ==================================================
   // DEVICE VERIFICATION ENABLED
-  // --------------------------------------------------
+  // ==================================================
 
   if (
     screen ===
@@ -1358,9 +1573,9 @@ export default function App() {
     );
   }
 
-  // --------------------------------------------------
+  // ==================================================
   // BIOMETRIC SETUP
-  // --------------------------------------------------
+  // ==================================================
 
   if (
     screen ===
@@ -1486,9 +1701,9 @@ export default function App() {
     );
   }
 
-  // --------------------------------------------------
+  // ==================================================
   // IDENTITY CREATED
-  // --------------------------------------------------
+  // ==================================================
 
   if (
     screen ===
@@ -1596,9 +1811,9 @@ export default function App() {
     );
   }
 
-  // --------------------------------------------------
+  // ==================================================
   // CREATE IDENTITY
-  // --------------------------------------------------
+  // ==================================================
 
   if (
     screen ===
@@ -1733,9 +1948,9 @@ export default function App() {
     );
   }
 
-  // --------------------------------------------------
+  // ==================================================
   // WELCOME
-  // --------------------------------------------------
+  // ==================================================
 
   return (
     <SafeAreaView

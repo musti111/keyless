@@ -34,6 +34,17 @@ export type PairingSigningContext = {
   computerPublicKey: string;
 };
 
+export type AuthSigningContext = {
+  authId: string;
+  challenge: string;
+
+  computerDeviceId: string;
+  computerPublicKey: string;
+
+  appId: string;
+  appName: string;
+};
+
 function base64UrlToBytes(
   value: string
 ): Uint8Array {
@@ -60,6 +71,10 @@ function utf8ToBytes(
   );
 }
 
+// --------------------------------------------------
+// PAIRING SIGNING MESSAGE
+// --------------------------------------------------
+
 function createPairingMessage(
   context: PairingSigningContext
 ): string {
@@ -77,6 +92,36 @@ function createPairingMessage(
 
     computerPublicKey:
       context.computerPublicKey,
+  });
+}
+
+// --------------------------------------------------
+// AUTH SIGNING MESSAGE
+// --------------------------------------------------
+
+function createAuthMessage(
+  context: AuthSigningContext
+): string {
+  return JSON.stringify({
+    type: 'keyless-auth-v1',
+
+    authId:
+      context.authId,
+
+    challenge:
+      context.challenge,
+
+    computerDeviceId:
+      context.computerDeviceId,
+
+    computerPublicKey:
+      context.computerPublicKey,
+
+    appId:
+      context.appId,
+
+    appName:
+      context.appName,
   });
 }
 
@@ -151,10 +196,6 @@ export async function getKeylessIdentity():
       PRIVATE_KEY_NAME
     );
 
-  /*
-   * Treat the identity as valid only if
-   * all three pieces still exist.
-   */
   if (
     !credentialId ||
     !publicKey ||
@@ -182,7 +223,7 @@ export async function hasKeylessIdentity():
 }
 
 // --------------------------------------------------
-// OLD CHALLENGE-ONLY SIGNING
+// OLD CHALLENGE-ONLY PAIRING SIGNING
 // --------------------------------------------------
 
 export async function signPairingChallenge(
@@ -272,6 +313,63 @@ export async function signPairingContext(
   const messageBytes =
     utf8ToBytes(
       pairingMessage
+    );
+
+  const signature =
+    nacl.sign.detached(
+      messageBytes,
+      privateKeyBytes
+    );
+
+  return {
+    credentialId,
+
+    signature:
+      fromByteArray(
+        signature
+      ),
+  };
+}
+
+// --------------------------------------------------
+// CONTEXT-BOUND AUTHENTICATION SIGNING
+// --------------------------------------------------
+
+export async function signAuthContext(
+  context: AuthSigningContext
+): Promise<SignedChallenge> {
+  const privateKey =
+    await SecureStore.getItemAsync(
+      PRIVATE_KEY_NAME
+    );
+
+  const credentialId =
+    await SecureStore.getItemAsync(
+      CREDENTIAL_ID_NAME
+    );
+
+  if (
+    !privateKey ||
+    !credentialId
+  ) {
+    throw new Error(
+      'Keyless identity not found on this device.'
+    );
+  }
+
+  const privateKeyBytes =
+    toByteArray(
+      privateKey
+    );
+
+  const authMessage =
+    createAuthMessage(
+      context
+    );
+
+  const messageBytes =
+    utf8ToBytes(
+      authMessage
     );
 
   const signature =
