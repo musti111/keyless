@@ -1,16 +1,39 @@
-import fs from 'node:fs';
-import path from 'node:path';
+import {
+  getDesktopIdentity,
+  signDesktopAuthProof,
+} from './identity';
 
 const KEYLESS_SERVER =
   'http://localhost:3000';
 
-const APP_ID = 'demoapp';
-const APP_NAME = 'DemoApp';
+const APP_ID =
+  'demoapp';
 
-type DesktopDevice = {
-  deviceId: string;
-  deviceName: string;
-  publicKey: string;
+const APP_NAME =
+  'DemoApp';
+
+// ==================================================
+// TYPES
+// ==================================================
+
+type DesktopProof = {
+  proofId: string;
+  challenge: string;
+
+  computerDeviceId: string;
+  computerName: string;
+  computerPublicKey: string;
+
+  appId: string;
+  appName: string;
+
+  createdAt: number;
+  expiresAt: number;
+
+  status:
+    | 'pending'
+    | 'used'
+    | 'expired';
 };
 
 type AuthSession = {
@@ -43,6 +66,10 @@ type AuthSession = {
     | null;
 };
 
+// ==================================================
+// UTILITIES
+// ==================================================
+
 function sleep(
   milliseconds: number
 ) {
@@ -55,55 +82,35 @@ function sleep(
   );
 }
 
-function loadDesktopDevice():
-  DesktopDevice {
-  const devicePath =
-    path.join(
-      process.cwd(),
-      '.keyless',
-      'device.json'
-    );
+async function readErrorResponse(
+  response: Response
+): Promise<string> {
+  try {
+    const text =
+      await response.text();
 
-  if (
-    !fs.existsSync(
-      devicePath
-    )
-  ) {
-    throw new Error(
-      `Desktop identity not found at ${devicePath}`
+    return (
+      text ||
+      `HTTP ${response.status}`
     );
+  } catch {
+    return `HTTP ${response.status}`;
   }
-
-  const raw =
-    fs.readFileSync(
-      devicePath,
-      'utf8'
-    );
-
-  const device =
-    JSON.parse(
-      raw
-    ) as DesktopDevice;
-
-  if (
-    !device.deviceId ||
-    !device.deviceName ||
-    !device.publicKey
-  ) {
-    throw new Error(
-      'Desktop device.json is missing required identity information.'
-    );
-  }
-
-  return device;
 }
 
-async function startAuthentication(
-  device: DesktopDevice
-): Promise<AuthSession> {
+// ==================================================
+// STEP 1
+// REQUEST DESKTOP PROOF CHALLENGE
+// ==================================================
+
+async function requestDesktopProof():
+  Promise<DesktopProof> {
+  const identity =
+    getDesktopIdentity();
+
   const response =
     await fetch(
-      `${KEYLESS_SERVER}/auth/start`,
+      `${KEYLESS_SERVER}/auth/proof/start`,
       {
         method: 'POST',
 
@@ -114,10 +121,10 @@ async function startAuthentication(
 
         body: JSON.stringify({
           computerDeviceId:
-            device.deviceId,
+            identity.deviceId,
 
           computerPublicKey:
-            device.publicKey,
+            identity.publicKey,
 
           appId:
             APP_ID,
@@ -130,15 +137,170 @@ async function startAuthentication(
 
   if (!response.ok) {
     const message =
-      await response.text();
+      await readErrorResponse(
+        response
+      );
 
     throw new Error(
-      `Could not start sign-in: ${message}`
+      `Could not request desktop proof: ${message}`
     );
   }
 
-  return response.json() as Promise<AuthSession>;
+  return response.json() as Promise<DesktopProof>;
 }
+
+// ==================================================
+// STEP 2
+// START AUTH USING SIGNED DESKTOP PROOF
+// ==================================================
+
+async function startAuthentication():
+  Promise<AuthSession> {
+  const identity =
+    getDesktopIdentity();
+
+  console.log(
+    'Requesting one-time desktop challenge...'
+  );
+
+  const proof =
+    await requestDesktopProof();
+
+  console.log(
+    '✓ Desktop challenge received'
+  );
+
+  console.log(
+    `Proof ID: ${proof.proofId}`
+  );
+
+  console.log('');
+
+  /*
+   * Sign the exact context returned by
+   * the Keyless server.
+   *
+   * desktop-private.pem never leaves
+   * this computer.
+   */
+
+  console.log(
+    'Proving this computer owns its private key...'
+  );
+
+  const signed =
+    signDesktopAuthProof({
+      proofId:
+        proof.proofId,
+
+      challenge:
+        proof.challenge,
+
+      computerDeviceId:
+        proof.computerDeviceId,
+
+      computerPublicKey:
+        proof.computerPublicKey,
+
+      appId:
+        proof.appId,
+
+      appName:
+        proof.appName,
+    });
+
+  console.log(
+    '✓ Desktop challenge signed'
+  );
+
+  console.log('');
+
+  /*
+   * /auth/start now accepts ONLY the
+   * one-time proof ID and desktop signature.
+   *
+   * The server retrieves the device,
+   * public key, credential and application
+   * information from its own proof record.
+   */
+
+  console.log(
+    'Sending private-key proof to Keyless...'
+  );
+
+  const response =
+    await fetch(
+      `${KEYLESS_SERVER}/auth/start`,
+      {
+        method: 'POST',
+
+        headers: {
+          'Content-Type':
+            'application/json',
+        },
+
+        body: JSON.stringify({
+          proofId:
+            proof.proofId,
+
+          signature:
+            signed.signature,
+        }),
+      }
+    );
+
+  if (!response.ok) {
+    const message =
+      await readErrorResponse(
+        response
+      );
+
+    throw new Error(
+      `Could not start protected sign-in: ${message}`
+    );
+  }
+
+  const auth =
+    await response.json() as AuthSession;
+
+  /*
+   * Sanity checks.
+   *
+   * The authentication session returned
+   * by the server should still refer to
+   * this exact computer and application.
+   */
+
+  if (
+    auth.computerDeviceId !==
+    identity.deviceId
+  ) {
+    throw new Error(
+      'Server returned an authentication request for a different computer.'
+    );
+  }
+
+  if (
+    auth.appId !==
+      APP_ID ||
+    auth.appName !==
+      APP_NAME
+  ) {
+    throw new Error(
+      'Server returned an authentication request for a different application.'
+    );
+  }
+
+  console.log(
+    '✓ Desktop private-key possession accepted'
+  );
+
+  return auth;
+}
+
+// ==================================================
+// GET AUTH STATUS
+// ==================================================
 
 async function getAuthentication(
   authId: string
@@ -150,15 +312,21 @@ async function getAuthentication(
 
   if (!response.ok) {
     const message =
-      await response.text();
+      await readErrorResponse(
+        response
+      );
 
     throw new Error(
-      `Could not check sign-in: ${message}`
+      `Could not check sign-in status: ${message}`
     );
   }
 
   return response.json() as Promise<AuthSession>;
 }
+
+// ==================================================
+// WAIT FOR PHONE APPROVAL
+// ==================================================
 
 async function waitForApproval(
   authId: string
@@ -198,9 +366,15 @@ async function waitForApproval(
       '.'
     );
 
-    await sleep(1000);
+    await sleep(
+      1000
+    );
   }
 }
+
+// ==================================================
+// DEMOAPP
+// ==================================================
 
 async function main() {
   try {
@@ -227,40 +401,50 @@ async function main() {
 
     console.log('');
 
-    const device =
-      loadDesktopDevice();
+    const identity =
+      getDesktopIdentity();
 
     console.log(
-      `Computer: ${device.deviceName}`
+      `Computer: ${identity.deviceName}`
     );
 
     console.log('');
 
+    // ----------------------------------------------
+    // DESKTOP AUTHENTICATION
+    // ----------------------------------------------
+
     console.log(
-      'Creating secure sign-in request...'
+      'Securing sign-in request...'
     );
+
+    console.log('');
 
     const auth =
-      await startAuthentication(
-        device
-      );
+      await startAuthentication();
 
     console.log('');
+
     console.log(
-      '✓ Sign-in request created'
+      '✓ Secure sign-in request created'
     );
 
-    console.log('');
     console.log(
       `Auth ID: ${auth.authId}`
     );
 
     console.log('');
+
+    // ----------------------------------------------
+    // PHONE AUTHENTICATION
+    // ----------------------------------------------
+
     console.log(
       'Check your phone and approve the DemoApp request.'
     );
 
     console.log('');
+
     console.log(
       'Waiting for approval'
     );
@@ -272,6 +456,11 @@ async function main() {
 
     console.log('');
     console.log('');
+
+    // ----------------------------------------------
+    // SUCCESS
+    // ----------------------------------------------
+
     console.log(
       '✓ Identity verified'
     );

@@ -1,27 +1,59 @@
-import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const dataDirectory =
-  path.resolve(process.cwd(), 'data');
+import Database from 'better-sqlite3';
 
-if (!fs.existsSync(dataDirectory)) {
-  fs.mkdirSync(dataDirectory, {
-    recursive: true,
-  });
+// ==================================================
+// DATABASE LOCATION
+// ==================================================
+
+const DATA_DIRECTORY =
+  path.join(
+    process.cwd(),
+    'data'
+  );
+
+if (
+  !fs.existsSync(
+    DATA_DIRECTORY
+  )
+) {
+  fs.mkdirSync(
+    DATA_DIRECTORY,
+    {
+      recursive: true,
+    }
+  );
 }
 
-const databasePath =
+const DATABASE_PATH =
   path.join(
-    dataDirectory,
+    DATA_DIRECTORY,
     'keyless.db'
   );
 
-export const db =
-  new Database(databasePath);
+// ==================================================
+// OPEN DATABASE
+// ==================================================
 
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+export const db =
+  new Database(
+    DATABASE_PATH
+  );
+
+// Better durability/concurrency for the MVP.
+db.pragma(
+  'journal_mode = WAL'
+);
+
+// Enforce SQLite foreign keys.
+db.pragma(
+  'foreign_keys = ON'
+);
+
+// ==================================================
+// PHONE CREDENTIALS
+// ==================================================
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS credentials (
@@ -30,12 +62,19 @@ db.exec(`
     device_name TEXT NOT NULL,
     created_at INTEGER NOT NULL
   );
+`);
 
+// ==================================================
+// TRUSTED COMPUTERS
+// ==================================================
+
+db.exec(`
   CREATE TABLE IF NOT EXISTS trusted_computers (
     credential_id TEXT NOT NULL,
     computer_device_id TEXT NOT NULL,
     computer_name TEXT NOT NULL,
     computer_public_key TEXT NOT NULL,
+
     paired_at INTEGER NOT NULL,
     revoked_at INTEGER,
 
@@ -47,14 +86,38 @@ db.exec(`
     FOREIGN KEY (
       credential_id
     )
-      REFERENCES credentials (
-        credential_id
-      )
-      ON DELETE CASCADE
+    REFERENCES credentials (
+      credential_id
+    )
+    ON DELETE CASCADE
   );
+`);
 
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_trusted_computers_device
+  ON trusted_computers (
+    computer_device_id
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_trusted_computers_active
+  ON trusted_computers (
+    credential_id,
+    revoked_at
+  );
+`);
+
+// ==================================================
+// PAIRING SESSIONS
+// ==================================================
+
+db.exec(`
   CREATE TABLE IF NOT EXISTS pairing_sessions (
     pairing_id TEXT PRIMARY KEY,
+
     challenge TEXT NOT NULL,
 
     computer_device_id TEXT NOT NULL,
@@ -73,26 +136,39 @@ db.exec(`
         )
       ),
 
-    credential_id TEXT
-  );
+    credential_id TEXT,
 
-  /*
-   * Real Keyless sign-in requests.
-   *
-   * Example:
-   *
-   * DemoApp on Mustafa's PC
-   *      ↓
-   * backend creates auth request
-   *      ↓
-   * phone receives request
-   *      ↓
-   * biometric verification
-   *      ↓
-   * phone signs challenge
-   *      ↓
-   * backend marks request approved
-   */
+    FOREIGN KEY (
+      credential_id
+    )
+    REFERENCES credentials (
+      credential_id
+    )
+    ON DELETE SET NULL
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_pairing_status
+  ON pairing_sessions (
+    status
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_pairing_expires
+  ON pairing_sessions (
+    expires_at
+  );
+`);
+
+// ==================================================
+// AUTHENTICATION SESSIONS
+// ==================================================
+
+db.exec(`
   CREATE TABLE IF NOT EXISTS auth_sessions (
     auth_id TEXT PRIMARY KEY,
 
@@ -122,34 +198,127 @@ db.exec(`
     FOREIGN KEY (
       credential_id
     )
-      REFERENCES credentials (
-        credential_id
-      )
-      ON DELETE CASCADE
+    REFERENCES credentials (
+      credential_id
+    )
+    ON DELETE CASCADE
   );
-
-  CREATE INDEX IF NOT EXISTS idx_pairing_status
-    ON pairing_sessions(status);
-
-  CREATE INDEX IF NOT EXISTS idx_pairing_expires
-    ON pairing_sessions(expires_at);
-
-  CREATE INDEX IF NOT EXISTS idx_trusted_computer
-    ON trusted_computers(computer_device_id);
-
-  CREATE INDEX IF NOT EXISTS idx_auth_credential
-    ON auth_sessions(credential_id);
-
-  CREATE INDEX IF NOT EXISTS idx_auth_computer
-    ON auth_sessions(computer_device_id);
-
-  CREATE INDEX IF NOT EXISTS idx_auth_status
-    ON auth_sessions(status);
-
-  CREATE INDEX IF NOT EXISTS idx_auth_expires
-    ON auth_sessions(expires_at);
 `);
 
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_auth_credential
+  ON auth_sessions (
+    credential_id
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_auth_computer
+  ON auth_sessions (
+    computer_device_id
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_auth_status
+  ON auth_sessions (
+    status
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_auth_expires
+  ON auth_sessions (
+    expires_at
+  );
+`);
+
+// ==================================================
+// DESKTOP AUTHENTICATION PROOFS
+// ==================================================
+
+/*
+ * Before a trusted computer can create
+ * a phone sign-in request, the server
+ * will issue it a one-time challenge.
+ *
+ * The computer must sign the challenge
+ * with the private Ed25519 key created
+ * when the desktop identity was made.
+ *
+ * A proof can only be used once.
+ */
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS desktop_auth_proofs (
+    proof_id TEXT PRIMARY KEY,
+
+    challenge TEXT NOT NULL,
+
+    credential_id TEXT NOT NULL,
+
+    computer_device_id TEXT NOT NULL,
+    computer_public_key TEXT NOT NULL,
+
+    app_id TEXT NOT NULL,
+    app_name TEXT NOT NULL,
+
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+
+    status TEXT NOT NULL
+      CHECK (
+        status IN (
+          'pending',
+          'used',
+          'expired'
+        )
+      ),
+
+    used_at INTEGER,
+
+    FOREIGN KEY (
+      credential_id
+    )
+    REFERENCES credentials (
+      credential_id
+    )
+    ON DELETE CASCADE
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_desktop_proof_computer
+  ON desktop_auth_proofs (
+    computer_device_id
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_desktop_proof_status
+  ON desktop_auth_proofs (
+    status
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_desktop_proof_expires
+  ON desktop_auth_proofs (
+    expires_at
+  );
+`);
+
+// ==================================================
+// READY
+// ==================================================
+
 console.log(
-  `Keyless database ready: ${databasePath}`
+  `Keyless database ready: ${DATABASE_PATH}`
 );

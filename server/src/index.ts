@@ -15,6 +15,9 @@ const PAIRING_TTL_MS =
 const AUTH_TTL_MS =
   2 * 60 * 1000;
 
+const DESKTOP_PROOF_TTL_MS =
+  60 * 1000;
+
 app.use(cors());
 app.use(express.json());
 
@@ -31,6 +34,11 @@ type AuthStatus =
   | 'pending'
   | 'approved'
   | 'denied'
+  | 'expired';
+
+type DesktopProofStatus =
+  | 'pending'
+  | 'used'
   | 'expired';
 
 type CredentialRow = {
@@ -87,6 +95,28 @@ type AuthSessionRow = {
     | null;
 };
 
+type DesktopAuthProofRow = {
+  proof_id: string;
+  challenge: string;
+
+  credential_id: string;
+
+  computer_device_id: string;
+  computer_public_key: string;
+
+  app_id: string;
+  app_name: string;
+
+  created_at: number;
+  expires_at: number;
+
+  status: DesktopProofStatus;
+
+  used_at:
+    | number
+    | null;
+};
+
 // ==================================================
 // PAIRING HELPERS
 // ==================================================
@@ -128,7 +158,8 @@ function createPairingMessage(
   session: PairingSessionRow
 ): string {
   return JSON.stringify({
-    type: 'keyless-pairing-v1',
+    type:
+      'keyless-pairing-v1',
 
     pairingId:
       session.pairing_id,
@@ -146,7 +177,9 @@ function createPairingMessage(
 
 function getPairingSession(
   pairingId: string
-): PairingSessionRow | undefined {
+):
+  | PairingSessionRow
+  | undefined {
   return db
     .prepare(`
       SELECT
@@ -202,7 +235,9 @@ function expirePairingIfNeeded(
 
 function getAuthSession(
   authId: string
-): AuthSessionRow | undefined {
+):
+  | AuthSessionRow
+  | undefined {
   return db
     .prepare(`
       SELECT
@@ -258,7 +293,8 @@ function createAuthMessage(
   computerPublicKey: string
 ): string {
   return JSON.stringify({
-    type: 'keyless-auth-v1',
+    type:
+      'keyless-auth-v1',
 
     authId:
       session.auth_id,
@@ -277,6 +313,129 @@ function createAuthMessage(
     appName:
       session.app_name,
   });
+}
+
+// ==================================================
+// DESKTOP PROOF HELPERS
+// ==================================================
+
+function getDesktopAuthProof(
+  proofId: string
+):
+  | DesktopAuthProofRow
+  | undefined {
+  return db
+    .prepare(`
+      SELECT
+        proof_id,
+        challenge,
+        credential_id,
+        computer_device_id,
+        computer_public_key,
+        app_id,
+        app_name,
+        created_at,
+        expires_at,
+        status,
+        used_at
+      FROM desktop_auth_proofs
+      WHERE proof_id = ?
+    `)
+    .get(
+      proofId
+    ) as
+    | DesktopAuthProofRow
+    | undefined;
+}
+
+function expireDesktopProofIfNeeded(
+  proof: DesktopAuthProofRow
+): DesktopAuthProofRow {
+  if (
+    proof.status ===
+      'pending' &&
+    Date.now() >
+      proof.expires_at
+  ) {
+    db.prepare(`
+      UPDATE desktop_auth_proofs
+      SET status = 'expired'
+      WHERE proof_id = ?
+        AND status = 'pending'
+    `).run(
+      proof.proof_id
+    );
+
+    return {
+      ...proof,
+      status: 'expired',
+    };
+  }
+
+  return proof;
+}
+
+function createDesktopAuthProofMessage(
+  proof: DesktopAuthProofRow
+): string {
+  return JSON.stringify({
+    type:
+      'keyless-desktop-auth-proof-v1',
+
+    proofId:
+      proof.proof_id,
+
+    challenge:
+      proof.challenge,
+
+    computerDeviceId:
+      proof.computer_device_id,
+
+    computerPublicKey:
+      proof.computer_public_key,
+
+    appId:
+      proof.app_id,
+
+    appName:
+      proof.app_name,
+  });
+}
+
+function verifyDesktopProofSignature(
+  proof: DesktopAuthProofRow,
+  trustedComputer: TrustedComputerRow,
+  signature: string
+): boolean {
+  try {
+    const message =
+      createDesktopAuthProofMessage(
+        proof
+      );
+
+    return crypto.verify(
+      null,
+
+      Buffer.from(
+        message,
+        'utf8'
+      ),
+
+      trustedComputer.computer_public_key,
+
+      Buffer.from(
+        signature,
+        'base64'
+      )
+    );
+  } catch (error) {
+    console.error(
+      'Desktop proof verification error:',
+      error
+    );
+
+    return false;
+  }
 }
 
 // ==================================================
@@ -386,7 +545,9 @@ app.post(
     );
 
     return res.json({
-      status: 'registered',
+      status:
+        'registered',
+
       credentialId,
     });
   }
@@ -498,7 +659,8 @@ app.post(
       createdAt,
       expiresAt,
 
-      status: 'pending',
+      status:
+        'pending',
     });
   }
 );
@@ -642,15 +804,9 @@ app.post(
       false;
 
     try {
-      const pairingMessage =
+      const message =
         createPairingMessage(
           session
-        );
-
-      const messageBytes =
-        Buffer.from(
-          pairingMessage,
-          'utf8'
         );
 
       const signatureBytes =
@@ -666,31 +822,28 @@ app.post(
         );
 
       if (
-        signatureBytes.length !==
-          nacl.sign
-            .signatureLength ||
-        publicKeyBytes.length !==
-          nacl.sign
-            .publicKeyLength
+        signatureBytes.length ===
+          nacl.sign.signatureLength &&
+        publicKeyBytes.length ===
+          nacl.sign.publicKeyLength
       ) {
         signatureValid =
-          false;
-      } else {
-        signatureValid =
           nacl.sign.detached.verify(
-            messageBytes,
+            Buffer.from(
+              message,
+              'utf8'
+            ),
+
             signatureBytes,
+
             publicKeyBytes
           );
       }
     } catch (error) {
       console.error(
-        'Signature verification error:',
+        'Pairing signature verification error:',
         error
       );
-
-      signatureValid =
-        false;
     }
 
     if (!signatureValid) {
@@ -702,9 +855,9 @@ app.post(
         });
     }
 
-    const approveTransaction =
+    const transaction =
       db.transaction(() => {
-        const updateResult =
+        const result =
           db.prepare(`
             UPDATE pairing_sessions
             SET
@@ -718,7 +871,7 @@ app.post(
           );
 
         if (
-          updateResult.changes !==
+          result.changes !==
           1
         ) {
           throw new Error(
@@ -761,7 +914,7 @@ app.post(
       });
 
     try {
-      approveTransaction();
+      transaction();
     } catch (error) {
       console.error(
         'Database pairing approval failed:',
@@ -796,7 +949,8 @@ app.post(
     console.log('');
 
     return res.json({
-      status: 'approved',
+      status:
+        'approved',
 
       pairingId,
 
@@ -812,15 +966,15 @@ app.post(
 );
 
 // ==================================================
-// PASSWORDLESS AUTHENTICATION
+// DESKTOP PRIVATE-KEY PROOF
 // ==================================================
 
 // --------------------------------------------------
-// START SIGN-IN REQUEST
+// CREATE ONE-TIME DESKTOP CHALLENGE
 // --------------------------------------------------
 
 app.post(
-  '/auth/start',
+  '/auth/proof/start',
   (req, res) => {
     const {
       computerDeviceId,
@@ -851,7 +1005,7 @@ app.post(
         });
     }
 
-    const trustedComputers =
+    const trusted =
       db.prepare(`
         SELECT
           credential_id,
@@ -870,7 +1024,7 @@ app.post(
       ) as TrustedComputerRow[];
 
     if (
-      trustedComputers.length ===
+      trusted.length ===
       0
     ) {
       return res
@@ -882,21 +1036,30 @@ app.post(
     }
 
     if (
-      trustedComputers.length >
+      trusted.length >
       1
     ) {
       return res
         .status(409)
         .json({
           error:
-            'Multiple Keyless identities trust this computer. Account selection is not implemented yet.',
+            'Multiple Keyless identities trust this computer',
         });
     }
 
     const trustedComputer =
-      trustedComputers[0];
+      trusted[0];
 
-    const authId =
+    db.prepare(`
+      UPDATE desktop_auth_proofs
+      SET status = 'expired'
+      WHERE status = 'pending'
+        AND expires_at < ?
+    `).run(
+      Date.now()
+    );
+
+    const proofId =
       crypto.randomUUID();
 
     const challenge =
@@ -911,31 +1074,33 @@ app.post(
 
     const expiresAt =
       createdAt +
-      AUTH_TTL_MS;
+      DESKTOP_PROOF_TTL_MS;
 
     db.prepare(`
-      INSERT INTO auth_sessions (
-        auth_id,
+      INSERT INTO desktop_auth_proofs (
+        proof_id,
         challenge,
         credential_id,
         computer_device_id,
+        computer_public_key,
         app_id,
         app_name,
         created_at,
         expires_at,
         status,
-        approved_at
+        used_at
       )
       VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?, ?, ?,
         'pending',
         NULL
       )
     `).run(
-      authId,
+      proofId,
       challenge,
       trustedComputer.credential_id,
-      computerDeviceId,
+      trustedComputer.computer_device_id,
+      trustedComputer.computer_public_key,
       appId,
       appName,
       createdAt,
@@ -944,11 +1109,7 @@ app.post(
 
     console.log('');
     console.log(
-      'Sign-in request started'
-    );
-
-    console.log(
-      `App: ${appName}`
+      'Desktop proof challenge created'
     );
 
     console.log(
@@ -956,27 +1117,21 @@ app.post(
     );
 
     console.log(
-      `Computer Device ID: ${computerDeviceId}`
+      `App: ${appName}`
     );
 
     console.log(
-      `Phone Credential: ${trustedComputer.credential_id}`
-    );
-
-    console.log(
-      `Auth ID: ${authId}`
+      `Proof ID: ${proofId}`
     );
 
     console.log('');
 
     return res.json({
-      authId,
+      proofId,
       challenge,
 
-      credentialId:
-        trustedComputer.credential_id,
-
-      computerDeviceId,
+      computerDeviceId:
+        trustedComputer.computer_device_id,
 
       computerName:
         trustedComputer.computer_name,
@@ -990,14 +1145,515 @@ app.post(
       createdAt,
       expiresAt,
 
-      status: 'pending',
+      status:
+        'pending',
     });
   }
 );
 
 // --------------------------------------------------
-// APPROVE SIGN-IN REQUEST FROM PHONE
+// STANDALONE PROOF VERIFICATION
+// Diagnostic/test endpoint.
+// A proof verified here is consumed and cannot
+// later be used to start authentication.
 // --------------------------------------------------
+
+app.post(
+  '/auth/proof/verify',
+  (req, res) => {
+    const {
+      proofId,
+      signature,
+    } = req.body;
+
+    if (
+      typeof proofId !==
+        'string' ||
+      typeof signature !==
+        'string' ||
+      !proofId ||
+      !signature
+    ) {
+      return res
+        .status(400)
+        .json({
+          error:
+            'proofId and signature are required',
+        });
+    }
+
+    let proof =
+      getDesktopAuthProof(
+        proofId
+      );
+
+    if (!proof) {
+      return res
+        .status(404)
+        .json({
+          error:
+            'Desktop authentication proof not found',
+        });
+    }
+
+    proof =
+      expireDesktopProofIfNeeded(
+        proof
+      );
+
+    if (
+      proof.status ===
+      'expired'
+    ) {
+      return res
+        .status(410)
+        .json({
+          error:
+            'Desktop authentication proof expired',
+        });
+    }
+
+    if (
+      proof.status !==
+      'pending'
+    ) {
+      return res
+        .status(409)
+        .json({
+          error:
+            `Desktop authentication proof is already ${proof.status}`,
+        });
+    }
+
+    const trustedComputer =
+      db.prepare(`
+        SELECT
+          credential_id,
+          computer_device_id,
+          computer_name,
+          computer_public_key,
+          paired_at,
+          revoked_at
+        FROM trusted_computers
+        WHERE credential_id = ?
+          AND computer_device_id = ?
+          AND computer_public_key = ?
+          AND revoked_at IS NULL
+      `).get(
+        proof.credential_id,
+        proof.computer_device_id,
+        proof.computer_public_key
+      ) as
+        | TrustedComputerRow
+        | undefined;
+
+    if (!trustedComputer) {
+      return res
+        .status(403)
+        .json({
+          error:
+            'Computer is no longer trusted',
+        });
+    }
+
+    const signatureValid =
+      verifyDesktopProofSignature(
+        proof,
+        trustedComputer,
+        signature
+      );
+
+    if (!signatureValid) {
+      return res
+        .status(401)
+        .json({
+          error:
+            'Invalid desktop authentication signature',
+        });
+    }
+
+    const usedAt =
+      Date.now();
+
+    const result =
+      db.prepare(`
+        UPDATE desktop_auth_proofs
+        SET
+          status = 'used',
+          used_at = ?
+        WHERE proof_id = ?
+          AND status = 'pending'
+      `).run(
+        usedAt,
+        proofId
+      );
+
+    if (
+      result.changes !==
+      1
+    ) {
+      return res
+        .status(409)
+        .json({
+          error:
+            'Desktop authentication proof has already been consumed',
+        });
+    }
+
+    console.log('');
+    console.log(
+      '✓ Desktop private-key proof verified'
+    );
+
+    console.log(
+      `Computer: ${trustedComputer.computer_name}`
+    );
+
+    console.log(
+      `Computer Device ID: ${proof.computer_device_id}`
+    );
+
+    console.log(
+      `App: ${proof.app_name}`
+    );
+
+    console.log(
+      `Proof ID: ${proof.proof_id}`
+    );
+
+    console.log('');
+
+    return res.json({
+      status:
+        'verified',
+
+      proofId:
+        proof.proof_id,
+
+      credentialId:
+        proof.credential_id,
+
+      computerDeviceId:
+        proof.computer_device_id,
+
+      computerName:
+        trustedComputer.computer_name,
+
+      appId:
+        proof.app_id,
+
+      appName:
+        proof.app_name,
+
+      verifiedAt:
+        usedAt,
+    });
+  }
+);
+
+// ==================================================
+// START PASSWORDLESS SIGN-IN
+// ==================================================
+
+/*
+ * SECURITY:
+ *
+ * /auth/start no longer trusts a caller merely
+ * because it knows the computer's device ID and
+ * public key.
+ *
+ * It requires:
+ *
+ *   proofId
+ *   signature
+ *
+ * The signature must prove possession of the
+ * desktop private key corresponding to the
+ * previously paired public key.
+ */
+
+app.post(
+  '/auth/start',
+  (req, res) => {
+    const {
+      proofId,
+      signature,
+    } = req.body;
+
+    if (
+      typeof proofId !==
+        'string' ||
+      typeof signature !==
+        'string' ||
+      !proofId ||
+      !signature
+    ) {
+      return res
+        .status(400)
+        .json({
+          error:
+            'proofId and signature are required',
+        });
+    }
+
+    let proof =
+      getDesktopAuthProof(
+        proofId
+      );
+
+    if (!proof) {
+      return res
+        .status(404)
+        .json({
+          error:
+            'Desktop authentication proof not found',
+        });
+    }
+
+    proof =
+      expireDesktopProofIfNeeded(
+        proof
+      );
+
+    if (
+      proof.status ===
+      'expired'
+    ) {
+      return res
+        .status(410)
+        .json({
+          error:
+            'Desktop authentication proof expired',
+        });
+    }
+
+    if (
+      proof.status !==
+      'pending'
+    ) {
+      return res
+        .status(409)
+        .json({
+          error:
+            'Desktop authentication proof has already been used',
+        });
+    }
+
+    const trustedComputer =
+      db.prepare(`
+        SELECT
+          credential_id,
+          computer_device_id,
+          computer_name,
+          computer_public_key,
+          paired_at,
+          revoked_at
+        FROM trusted_computers
+        WHERE credential_id = ?
+          AND computer_device_id = ?
+          AND computer_public_key = ?
+          AND revoked_at IS NULL
+      `).get(
+        proof.credential_id,
+        proof.computer_device_id,
+        proof.computer_public_key
+      ) as
+        | TrustedComputerRow
+        | undefined;
+
+    if (!trustedComputer) {
+      return res
+        .status(403)
+        .json({
+          error:
+            'Computer is no longer trusted',
+        });
+    }
+
+    const signatureValid =
+      verifyDesktopProofSignature(
+        proof,
+        trustedComputer,
+        signature
+      );
+
+    if (!signatureValid) {
+      return res
+        .status(401)
+        .json({
+          error:
+            'Desktop private-key proof is invalid',
+        });
+    }
+
+    const authId =
+      crypto.randomUUID();
+
+    const authChallenge =
+      crypto
+        .randomBytes(32)
+        .toString(
+          'base64url'
+        );
+
+    const createdAt =
+      Date.now();
+
+    const expiresAt =
+      createdAt +
+      AUTH_TTL_MS;
+
+    /*
+     * Consume the desktop proof and create
+     * the phone auth request atomically.
+     */
+
+    const transaction =
+      db.transaction(() => {
+        const proofResult =
+          db.prepare(`
+            UPDATE desktop_auth_proofs
+            SET
+              status = 'used',
+              used_at = ?
+            WHERE proof_id = ?
+              AND status = 'pending'
+          `).run(
+            createdAt,
+            proofId
+          );
+
+        if (
+          proofResult.changes !==
+          1
+        ) {
+          throw new Error(
+            'Desktop proof was already consumed'
+          );
+        }
+
+        db.prepare(`
+          INSERT INTO auth_sessions (
+            auth_id,
+            challenge,
+            credential_id,
+            computer_device_id,
+            app_id,
+            app_name,
+            created_at,
+            expires_at,
+            status,
+            approved_at
+          )
+          VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?,
+            'pending',
+            NULL
+          )
+        `).run(
+          authId,
+          authChallenge,
+          proof.credential_id,
+          proof.computer_device_id,
+          proof.app_id,
+          proof.app_name,
+          createdAt,
+          expiresAt
+        );
+      });
+
+    try {
+      transaction();
+    } catch (error) {
+      console.error(
+        'Could not create protected authentication session:',
+        error
+      );
+
+      return res
+        .status(409)
+        .json({
+          error:
+            'Desktop proof could not be consumed',
+        });
+    }
+
+    console.log('');
+    console.log(
+      '✓ Desktop private-key possession verified'
+    );
+
+    console.log(
+      `Computer: ${trustedComputer.computer_name}`
+    );
+
+    console.log(
+      `Proof ID: ${proof.proof_id}`
+    );
+
+    console.log('');
+    console.log(
+      'Sign-in request started'
+    );
+
+    console.log(
+      `App: ${proof.app_name}`
+    );
+
+    console.log(
+      `Computer: ${trustedComputer.computer_name}`
+    );
+
+    console.log(
+      `Computer Device ID: ${proof.computer_device_id}`
+    );
+
+    console.log(
+      `Phone Credential: ${proof.credential_id}`
+    );
+
+    console.log(
+      `Auth ID: ${authId}`
+    );
+
+    console.log('');
+
+    return res.json({
+      authId,
+
+      challenge:
+        authChallenge,
+
+      credentialId:
+        proof.credential_id,
+
+      computerDeviceId:
+        proof.computer_device_id,
+
+      computerName:
+        trustedComputer.computer_name,
+
+      computerPublicKey:
+        trustedComputer.computer_public_key,
+
+      appId:
+        proof.app_id,
+
+      appName:
+        proof.app_name,
+
+      createdAt,
+      expiresAt,
+
+      status:
+        'pending',
+    });
+  }
+);
+
+// ==================================================
+// APPROVE SIGN-IN FROM PHONE
+// ==================================================
 
 app.post(
   '/auth/:authId/approve',
@@ -1144,12 +1800,6 @@ app.post(
           trustedComputer.computer_public_key
         );
 
-      const messageBytes =
-        Buffer.from(
-          authMessage,
-          'utf8'
-        );
-
       const signatureBytes =
         Buffer.from(
           signature,
@@ -1163,20 +1813,20 @@ app.post(
         );
 
       if (
-        signatureBytes.length !==
-          nacl.sign
-            .signatureLength ||
-        publicKeyBytes.length !==
-          nacl.sign
-            .publicKeyLength
+        signatureBytes.length ===
+          nacl.sign.signatureLength &&
+        publicKeyBytes.length ===
+          nacl.sign.publicKeyLength
       ) {
         signatureValid =
-          false;
-      } else {
-        signatureValid =
           nacl.sign.detached.verify(
-            messageBytes,
+            Buffer.from(
+              authMessage,
+              'utf8'
+            ),
+
             signatureBytes,
+
             publicKeyBytes
           );
       }
@@ -1185,9 +1835,6 @@ app.post(
         'Authentication signature verification error:',
         error
       );
-
-      signatureValid =
-        false;
     }
 
     if (!signatureValid) {
@@ -1202,7 +1849,7 @@ app.post(
     const approvedAt =
       Date.now();
 
-    const updateResult =
+    const result =
       db.prepare(`
         UPDATE auth_sessions
         SET
@@ -1216,7 +1863,7 @@ app.post(
       );
 
     if (
-      updateResult.changes !==
+      result.changes !==
       1
     ) {
       return res
@@ -1255,7 +1902,8 @@ app.post(
     console.log('');
 
     return res.json({
-      status: 'approved',
+      status:
+        'approved',
 
       authId,
 
@@ -1278,9 +1926,9 @@ app.post(
   }
 );
 
-// --------------------------------------------------
-// GET PENDING SIGN-IN REQUESTS FOR PHONE
-// --------------------------------------------------
+// ==================================================
+// GET PENDING REQUESTS FOR PHONE
+// ==================================================
 
 app.get(
   '/auth/pending/:credentialId',
@@ -1312,7 +1960,7 @@ app.get(
     const results =
       sessions.map(
         (session) => {
-          const updatedSession =
+          const updated =
             expireAuthIfNeeded(
               session
             );
@@ -1327,8 +1975,8 @@ app.get(
                 AND computer_device_id = ?
                 AND revoked_at IS NULL
             `).get(
-              updatedSession.credential_id,
-              updatedSession.computer_device_id
+              updated.credential_id,
+              updated.computer_device_id
             ) as
               | {
                   computer_name:
@@ -1341,16 +1989,16 @@ app.get(
 
           return {
             authId:
-              updatedSession.auth_id,
+              updated.auth_id,
 
             challenge:
-              updatedSession.challenge,
+              updated.challenge,
 
             credentialId:
-              updatedSession.credential_id,
+              updated.credential_id,
 
             computerDeviceId:
-              updatedSession.computer_device_id,
+              updated.computer_device_id,
 
             computerName:
               computer?.computer_name ??
@@ -1361,22 +2009,22 @@ app.get(
               null,
 
             appId:
-              updatedSession.app_id,
+              updated.app_id,
 
             appName:
-              updatedSession.app_name,
+              updated.app_name,
 
             createdAt:
-              updatedSession.created_at,
+              updated.created_at,
 
             expiresAt:
-              updatedSession.expires_at,
+              updated.expires_at,
 
             status:
-              updatedSession.status,
+              updated.status,
 
             approvedAt:
-              updatedSession.approved_at,
+              updated.approved_at,
           };
         }
       );
@@ -1391,9 +2039,9 @@ app.get(
   }
 );
 
-// --------------------------------------------------
-// GET SIGN-IN REQUEST STATUS
-// --------------------------------------------------
+// ==================================================
+// GET AUTH STATUS
+// ==================================================
 
 app.get(
   '/auth/:authId',
