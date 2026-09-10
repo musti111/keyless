@@ -15,6 +15,9 @@ const PAIRING_TTL_MS =
 const AUTH_TTL_MS =
   2 * 60 * 1000;
 
+const APP_PROOF_TTL_MS =
+  60 * 1000;
+
 const DESKTOP_PROOF_TTL_MS =
   60 * 1000;
 
@@ -36,6 +39,11 @@ type AuthStatus =
   | 'denied'
   | 'expired';
 
+type AppProofStatus =
+  | 'pending'
+  | 'used'
+  | 'expired';
+
 type DesktopProofStatus =
   | 'pending'
   | 'used'
@@ -46,6 +54,25 @@ type CredentialRow = {
   public_key: string;
   device_name: string;
   created_at: number;
+};
+
+type RegisteredAppRow = {
+  app_id: string;
+  app_name: string;
+  app_type:
+    | 'native'
+    | 'web'
+    | 'test';
+
+  app_public_key:
+    | string
+    | null;
+
+  created_at: number;
+
+  disabled_at:
+    | number
+    | null;
 };
 
 type TrustedComputerRow = {
@@ -91,6 +118,27 @@ type AuthSessionRow = {
   status: AuthStatus;
 
   approved_at:
+    | number
+    | null;
+};
+
+type AppAuthProofRow = {
+  app_proof_id: string;
+  challenge: string;
+
+  credential_id: string;
+
+  computer_device_id: string;
+  computer_public_key: string;
+
+  app_id: string;
+
+  created_at: number;
+  expires_at: number;
+
+  status: AppProofStatus;
+
+  used_at:
     | number
     | null;
 };
@@ -367,6 +415,156 @@ function createComputerRevocationMessage(
     action:
       'revoke',
   });
+}
+
+// ==================================================
+// APPLICATION PROOF HELPERS
+// ==================================================
+
+function getRegisteredApp(
+  appId: string
+):
+  | RegisteredAppRow
+  | undefined {
+  return db
+    .prepare(`
+      SELECT
+        app_id,
+        app_name,
+        app_type,
+        app_public_key,
+        created_at,
+        disabled_at
+      FROM registered_apps
+      WHERE app_id = ?
+        AND disabled_at IS NULL
+    `)
+    .get(
+      appId
+    ) as
+    | RegisteredAppRow
+    | undefined;
+}
+
+function getAppAuthProof(
+  appProofId: string
+):
+  | AppAuthProofRow
+  | undefined {
+  return db
+    .prepare(`
+      SELECT
+        app_proof_id,
+        challenge,
+        credential_id,
+        computer_device_id,
+        computer_public_key,
+        app_id,
+        created_at,
+        expires_at,
+        status,
+        used_at
+      FROM app_auth_proofs
+      WHERE app_proof_id = ?
+    `)
+    .get(
+      appProofId
+    ) as
+    | AppAuthProofRow
+    | undefined;
+}
+
+function expireAppProofIfNeeded(
+  proof: AppAuthProofRow
+): AppAuthProofRow {
+  if (
+    proof.status ===
+      'pending' &&
+    Date.now() >
+      proof.expires_at
+  ) {
+    db.prepare(`
+      UPDATE app_auth_proofs
+      SET status = 'expired'
+      WHERE app_proof_id = ?
+        AND status = 'pending'
+    `).run(
+      proof.app_proof_id
+    );
+
+    return {
+      ...proof,
+      status: 'expired',
+    };
+  }
+
+  return proof;
+}
+
+function createAppAuthProofMessage(
+  proof: AppAuthProofRow
+): string {
+  return JSON.stringify({
+    type:
+      'keyless-app-auth-proof-v1',
+
+    proofId:
+      proof.app_proof_id,
+
+    challenge:
+      proof.challenge,
+
+    appId:
+      proof.app_id,
+
+    computerDeviceId:
+      proof.computer_device_id,
+
+    computerPublicKey:
+      proof.computer_public_key,
+  });
+}
+
+function verifyAppProofSignature(
+  proof: AppAuthProofRow,
+  registeredApp: RegisteredAppRow,
+  signature: string
+): boolean {
+  if (
+    !registeredApp.app_public_key
+  ) {
+    return false;
+  }
+
+  try {
+    const message =
+      createAppAuthProofMessage(
+        proof
+      );
+
+    return crypto.verify(
+      null,
+
+      Buffer.from(
+        message,
+        'utf8'
+      ),
+
+      registeredApp.app_public_key,
+
+      Buffer.from(
+        signature,
+        'base64'
+      )
+    );
+  } catch (error) {
+    console.error(
+      'Application proof verification error:',
+      error
+    );
+
+    return false;
+  }
 }
 
 // ==================================================
@@ -1283,8 +1481,23 @@ app.post(
         }
 
         /*
-         * Any unfinished proof belonging to the
-         * revoked relationship is closed immediately.
+         * Any unfinished application proof bound to
+         * the revoked computer is closed immediately.
+         */
+        db.prepare(`
+          UPDATE app_auth_proofs
+          SET status = 'expired'
+          WHERE credential_id = ?
+            AND computer_device_id = ?
+            AND status = 'pending'
+        `).run(
+          credentialId,
+          computerDeviceId
+        );
+
+        /*
+         * Any unfinished desktop proof belonging to
+         * the revoked relationship is also closed.
          */
         db.prepare(`
           UPDATE desktop_auth_proofs
@@ -1375,17 +1588,24 @@ app.post(
 );
 
 // ==================================================
-// CREATE ONE-TIME DESKTOP AUTH CHALLENGE
+// CREATE ONE-TIME APPLICATION AUTH CHALLENGE
 // ==================================================
 
+/*
+ * Requesting an application challenge does not prove
+ * application ownership. It only creates a short-lived
+ * challenge that must be signed by the registered
+ * application's private key before a desktop proof can
+ * be created.
+ */
+
 app.post(
-  '/auth/proof/start',
+  '/auth/app-proof/start',
   (req, res) => {
     const {
       computerDeviceId,
       computerPublicKey,
       appId,
-      appName,
     } = req.body;
 
     if (
@@ -1395,18 +1615,15 @@ app.post(
         'string' ||
       typeof appId !==
         'string' ||
-      typeof appName !==
-        'string' ||
       !computerDeviceId ||
       !computerPublicKey ||
-      !appId ||
-      !appName
+      !appId
     ) {
       return res
         .status(400)
         .json({
           error:
-            'computerDeviceId, computerPublicKey, appId and appName are required',
+            'computerDeviceId, computerPublicKey and appId are required',
         });
     }
 
@@ -1455,6 +1672,282 @@ app.post(
     const trustedComputer =
       trusted[0];
 
+    const registeredApp =
+      getRegisteredApp(
+        appId
+      );
+
+    if (!registeredApp) {
+      return res
+        .status(403)
+        .json({
+          error:
+            'Application is not registered with Keyless',
+        });
+    }
+
+    if (
+      !registeredApp.app_public_key
+    ) {
+      return res
+        .status(409)
+        .json({
+          error:
+            'Application does not have a cryptographic identity registered with Keyless',
+        });
+    }
+
+    db.prepare(`
+      UPDATE app_auth_proofs
+      SET status = 'expired'
+      WHERE status = 'pending'
+        AND expires_at < ?
+    `).run(
+      Date.now()
+    );
+
+    const appProofId =
+      crypto.randomUUID();
+
+    const challenge =
+      crypto
+        .randomBytes(32)
+        .toString(
+          'base64url'
+        );
+
+    const createdAt =
+      Date.now();
+
+    const expiresAt =
+      createdAt +
+      APP_PROOF_TTL_MS;
+
+    db.prepare(`
+      INSERT INTO app_auth_proofs (
+        app_proof_id,
+        challenge,
+        credential_id,
+        computer_device_id,
+        computer_public_key,
+        app_id,
+        created_at,
+        expires_at,
+        status,
+        used_at
+      )
+      VALUES (
+        ?, ?, ?, ?, ?, ?, ?, ?,
+        'pending',
+        NULL
+      )
+    `).run(
+      appProofId,
+      challenge,
+      trustedComputer.credential_id,
+      trustedComputer.computer_device_id,
+      trustedComputer.computer_public_key,
+      registeredApp.app_id,
+      createdAt,
+      expiresAt
+    );
+
+    console.log('');
+    console.log(
+      'Application proof challenge created'
+    );
+    console.log(
+      `App: ${registeredApp.app_name}`
+    );
+    console.log(
+      `Computer: ${trustedComputer.computer_name}`
+    );
+    console.log(
+      `App Proof ID: ${appProofId}`
+    );
+    console.log('');
+
+    return res.json({
+      appProofId,
+      challenge,
+
+      appId:
+        registeredApp.app_id,
+
+      appName:
+        registeredApp.app_name,
+
+      computerDeviceId:
+        trustedComputer.computer_device_id,
+
+      computerName:
+        trustedComputer.computer_name,
+
+      computerPublicKey:
+        trustedComputer.computer_public_key,
+
+      createdAt,
+      expiresAt,
+
+      status:
+        'pending',
+    });
+  }
+);
+
+// ==================================================
+// CREATE DESKTOP AUTH CHALLENGE USING APP PROOF
+// ==================================================
+
+/*
+ * A registered application must now prove possession
+ * of its private key before Keyless creates a desktop
+ * authentication proof.
+ *
+ * The caller cannot choose appId or appName here.
+ * Both are recovered from the one-time app proof and
+ * the server-side application registry.
+ */
+
+app.post(
+  '/auth/proof/start',
+  (req, res) => {
+    const {
+      appProofId,
+      appSignature,
+    } = req.body;
+
+    if (
+      typeof appProofId !==
+        'string' ||
+      typeof appSignature !==
+        'string' ||
+      !appProofId ||
+      !appSignature
+    ) {
+      return res
+        .status(400)
+        .json({
+          error:
+            'appProofId and appSignature are required',
+        });
+    }
+
+    let appProof =
+      getAppAuthProof(
+        appProofId
+      );
+
+    if (!appProof) {
+      return res
+        .status(404)
+        .json({
+          error:
+            'Application authentication proof not found',
+        });
+    }
+
+    appProof =
+      expireAppProofIfNeeded(
+        appProof
+      );
+
+    if (
+      appProof.status ===
+      'expired'
+    ) {
+      return res
+        .status(410)
+        .json({
+          error:
+            'Application authentication proof expired',
+        });
+    }
+
+    if (
+      appProof.status !==
+      'pending'
+    ) {
+      return res
+        .status(409)
+        .json({
+          error:
+            'Application authentication proof has already been used',
+        });
+    }
+
+    const registeredApp =
+      getRegisteredApp(
+        appProof.app_id
+      );
+
+    if (!registeredApp) {
+      return res
+        .status(403)
+        .json({
+          error:
+            'Application is no longer registered with Keyless',
+        });
+    }
+
+    if (
+      !registeredApp.app_public_key
+    ) {
+      return res
+        .status(409)
+        .json({
+          error:
+            'Application cryptographic identity is unavailable',
+        });
+    }
+
+    const trustedComputer =
+      db.prepare(`
+        SELECT
+          credential_id,
+          computer_device_id,
+          computer_name,
+          computer_public_key,
+          paired_at,
+          revoked_at
+        FROM trusted_computers
+        WHERE credential_id = ?
+          AND computer_device_id = ?
+          AND computer_public_key = ?
+          AND revoked_at IS NULL
+      `).get(
+        appProof.credential_id,
+        appProof.computer_device_id,
+        appProof.computer_public_key
+      ) as
+        | TrustedComputerRow
+        | undefined;
+
+    if (!trustedComputer) {
+      return res
+        .status(403)
+        .json({
+          error:
+            'Computer is no longer trusted',
+        });
+    }
+
+    const appSignatureValid =
+      verifyAppProofSignature(
+        appProof,
+        registeredApp,
+        appSignature
+      );
+
+    if (!appSignatureValid) {
+      return res
+        .status(401)
+        .json({
+          error:
+            'Application private-key proof is invalid',
+        });
+    }
+
     db.prepare(`
       UPDATE desktop_auth_proofs
       SET status = 'expired'
@@ -1481,54 +1974,94 @@ app.post(
       createdAt +
       DESKTOP_PROOF_TTL_MS;
 
-    db.prepare(`
-      INSERT INTO desktop_auth_proofs (
-        proof_id,
-        challenge,
-        credential_id,
-        computer_device_id,
-        computer_public_key,
-        app_id,
-        app_name,
-        created_at,
-        expires_at,
-        status,
-        used_at
-      )
-      VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        'pending',
-        NULL
-      )
-    `).run(
-      proofId,
-      challenge,
-      trustedComputer.credential_id,
-      trustedComputer.computer_device_id,
-      trustedComputer.computer_public_key,
-      appId,
-      appName,
-      createdAt,
-      expiresAt
-    );
+    const transaction =
+      db.transaction(() => {
+        const appProofResult =
+          db.prepare(`
+            UPDATE app_auth_proofs
+            SET
+              status = 'used',
+              used_at = ?
+            WHERE app_proof_id = ?
+              AND status = 'pending'
+          `).run(
+            createdAt,
+            appProofId
+          );
+
+        if (
+          appProofResult.changes !==
+          1
+        ) {
+          throw new Error(
+            'Application proof was already consumed'
+          );
+        }
+
+        db.prepare(`
+          INSERT INTO desktop_auth_proofs (
+            proof_id,
+            challenge,
+            credential_id,
+            computer_device_id,
+            computer_public_key,
+            app_id,
+            app_name,
+            created_at,
+            expires_at,
+            status,
+            used_at
+          )
+          VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            'pending',
+            NULL
+          )
+        `).run(
+          proofId,
+          challenge,
+          appProof.credential_id,
+          appProof.computer_device_id,
+          appProof.computer_public_key,
+          registeredApp.app_id,
+          registeredApp.app_name,
+          createdAt,
+          expiresAt
+        );
+      });
+
+    try {
+      transaction();
+    } catch (error) {
+      console.error(
+        'Could not consume application proof:',
+        error
+      );
+
+      return res
+        .status(409)
+        .json({
+          error:
+            'Application proof could not be consumed',
+        });
+    }
 
     console.log('');
     console.log(
-      'Desktop proof challenge created'
+      '✓ Application private-key possession verified'
     );
-
+    console.log(
+      `App: ${registeredApp.app_name}`
+    );
     console.log(
       `Computer: ${trustedComputer.computer_name}`
     );
-
     console.log(
-      `App: ${appName}`
+      `App Proof ID: ${appProof.app_proof_id}`
     );
-
     console.log(
-      `Proof ID: ${proofId}`
+      `Desktop Proof ID: ${proofId}`
     );
-
     console.log('');
 
     return res.json({
@@ -1544,8 +2077,11 @@ app.post(
       computerPublicKey:
         trustedComputer.computer_public_key,
 
-      appId,
-      appName,
+      appId:
+        registeredApp.app_id,
+
+      appName:
+        registeredApp.app_name,
 
       createdAt,
       expiresAt,

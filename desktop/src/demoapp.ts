@@ -3,6 +3,10 @@ import {
   signDesktopAuthProof,
 } from './identity';
 
+import {
+  signAppProof,
+} from './app-identity';
+
 const KEYLESS_SERVER =
   'http://localhost:3000';
 
@@ -15,6 +19,26 @@ const APP_NAME =
 // ==================================================
 // TYPES
 // ==================================================
+
+type AppProof = {
+  appProofId: string;
+  challenge: string;
+
+  appId: string;
+  appName: string;
+
+  computerDeviceId: string;
+  computerName: string;
+  computerPublicKey: string;
+
+  createdAt: number;
+  expiresAt: number;
+
+  status:
+    | 'pending'
+    | 'used'
+    | 'expired';
+};
 
 type DesktopProof = {
   proofId: string;
@@ -100,17 +124,17 @@ async function readErrorResponse(
 
 // ==================================================
 // STEP 1
-// REQUEST DESKTOP PROOF CHALLENGE
+// REQUEST APPLICATION PROOF CHALLENGE
 // ==================================================
 
-async function requestDesktopProof():
-  Promise<DesktopProof> {
+async function requestAppProof():
+  Promise<AppProof> {
   const identity =
     getDesktopIdentity();
 
   const response =
     await fetch(
-      `${KEYLESS_SERVER}/auth/proof/start`,
+      `${KEYLESS_SERVER}/auth/app-proof/start`,
       {
         method: 'POST',
 
@@ -128,9 +152,6 @@ async function requestDesktopProof():
 
           appId:
             APP_ID,
-
-          appName:
-            APP_NAME,
         }),
       }
     );
@@ -142,15 +163,215 @@ async function requestDesktopProof():
       );
 
     throw new Error(
-      `Could not request desktop proof: ${message}`
+      `Could not request application proof: ${message}`
     );
   }
 
-  return response.json() as Promise<DesktopProof>;
+  const proof =
+    await response.json() as AppProof;
+
+  // ----------------------------------------------
+  // SERVER CONTEXT CHECKS
+  // ----------------------------------------------
+
+  if (
+    proof.appId !==
+    APP_ID
+  ) {
+    throw new Error(
+      'Server returned an application challenge for a different app ID.'
+    );
+  }
+
+  if (
+    proof.appName !==
+    APP_NAME
+  ) {
+    throw new Error(
+      'Server returned unexpected authoritative application metadata.'
+    );
+  }
+
+  if (
+    proof.computerDeviceId !==
+    identity.deviceId
+  ) {
+    throw new Error(
+      'Application challenge is bound to a different computer.'
+    );
+  }
+
+  if (
+    proof.computerPublicKey !==
+    identity.publicKey
+  ) {
+    throw new Error(
+      'Application challenge is bound to a different desktop public key.'
+    );
+  }
+
+  return proof;
 }
 
 // ==================================================
 // STEP 2
+// PROVE DEMOAPP PRIVATE-KEY POSSESSION
+// AND RECEIVE DESKTOP CHALLENGE
+// ==================================================
+
+async function requestDesktopProof():
+  Promise<DesktopProof> {
+  console.log(
+    'Requesting one-time application challenge...'
+  );
+
+  const appProof =
+    await requestAppProof();
+
+  console.log(
+    '✓ Application challenge received'
+  );
+
+  console.log(
+    `App Proof ID: ${appProof.appProofId}`
+  );
+
+  console.log('');
+
+  /*
+   * DemoApp signs the exact challenge and
+   * trusted-computer context returned by
+   * the Keyless server.
+   *
+   * demoapp-private.pem never leaves
+   * DemoApp's local storage.
+   */
+
+  console.log(
+    'Proving DemoApp owns its private key...'
+  );
+
+  const signedAppProof =
+    signAppProof({
+      proofId:
+        appProof.appProofId,
+
+      challenge:
+        appProof.challenge,
+
+      appId:
+        appProof.appId,
+
+      computerDeviceId:
+        appProof.computerDeviceId,
+
+      computerPublicKey:
+        appProof.computerPublicKey,
+    });
+
+  console.log(
+    '✓ Application challenge signed'
+  );
+
+  console.log('');
+
+  console.log(
+    'Sending application private-key proof to Keyless...'
+  );
+
+  /*
+   * /auth/proof/start no longer accepts
+   * caller-chosen appId/appName.
+   *
+   * It accepts only:
+   *
+   * - the server-issued one-time app proof ID
+   * - a signature from DemoApp's private key
+   *
+   * The server recovers the authoritative
+   * application identity from its database.
+   */
+
+  const response =
+    await fetch(
+      `${KEYLESS_SERVER}/auth/proof/start`,
+      {
+        method: 'POST',
+
+        headers: {
+          'Content-Type':
+            'application/json',
+        },
+
+        body: JSON.stringify({
+          appProofId:
+            appProof.appProofId,
+
+          appSignature:
+            signedAppProof.signature,
+        }),
+      }
+    );
+
+  if (!response.ok) {
+    const message =
+      await readErrorResponse(
+        response
+      );
+
+    throw new Error(
+      `Could not prove DemoApp identity: ${message}`
+    );
+  }
+
+  const proof =
+    await response.json() as DesktopProof;
+
+  const identity =
+    getDesktopIdentity();
+
+  // ----------------------------------------------
+  // DESKTOP PROOF CONTEXT CHECKS
+  // ----------------------------------------------
+
+  if (
+    proof.appId !==
+      APP_ID ||
+    proof.appName !==
+      APP_NAME
+  ) {
+    throw new Error(
+      'Server returned a desktop proof for a different application.'
+    );
+  }
+
+  if (
+    proof.computerDeviceId !==
+    identity.deviceId
+  ) {
+    throw new Error(
+      'Server returned a desktop proof for a different computer.'
+    );
+  }
+
+  if (
+    proof.computerPublicKey !==
+    identity.publicKey
+  ) {
+    throw new Error(
+      'Server returned a desktop proof with a different desktop public key.'
+    );
+  }
+
+  console.log(
+    '✓ DemoApp private-key possession accepted'
+  );
+
+  return proof;
+}
+
+// ==================================================
+// STEP 3
 // START AUTH USING SIGNED DESKTOP PROOF
 // ==================================================
 
@@ -160,35 +381,37 @@ async function startAuthentication():
     getDesktopIdentity();
 
   console.log(
-    'Requesting one-time desktop challenge...'
+    'Securing application identity...'
   );
+
+  console.log('');
 
   const proof =
     await requestDesktopProof();
+
+  console.log('');
 
   console.log(
     '✓ Desktop challenge received'
   );
 
   console.log(
-    `Proof ID: ${proof.proofId}`
+    `Desktop Proof ID: ${proof.proofId}`
   );
 
   console.log('');
 
   /*
-   * Sign the exact context returned by
-   * the Keyless server.
-   *
-   * desktop-private.pem never leaves
-   * this computer.
+   * Now that the application has authenticated,
+   * the trusted computer must independently
+   * prove possession of its own private key.
    */
 
   console.log(
     'Proving this computer owns its private key...'
   );
 
-  const signed =
+  const signedDesktopProof =
     signDesktopAuthProof({
       proofId:
         proof.proofId,
@@ -215,17 +438,8 @@ async function startAuthentication():
 
   console.log('');
 
-  /*
-   * /auth/start now accepts ONLY the
-   * one-time proof ID and desktop signature.
-   *
-   * The server retrieves the device,
-   * public key, credential and application
-   * information from its own proof record.
-   */
-
   console.log(
-    'Sending private-key proof to Keyless...'
+    'Sending desktop private-key proof to Keyless...'
   );
 
   const response =
@@ -244,7 +458,7 @@ async function startAuthentication():
             proof.proofId,
 
           signature:
-            signed.signature,
+            signedDesktopProof.signature,
         }),
       }
     );
@@ -263,13 +477,9 @@ async function startAuthentication():
   const auth =
     await response.json() as AuthSession;
 
-  /*
-   * Sanity checks.
-   *
-   * The authentication session returned
-   * by the server should still refer to
-   * this exact computer and application.
-   */
+  // ----------------------------------------------
+  // AUTH SESSION SANITY CHECKS
+  // ----------------------------------------------
 
   if (
     auth.computerDeviceId !==
@@ -411,14 +621,8 @@ async function main() {
     console.log('');
 
     // ----------------------------------------------
-    // DESKTOP AUTHENTICATION
+    // APPLICATION + DESKTOP AUTHENTICATION
     // ----------------------------------------------
-
-    console.log(
-      'Securing sign-in request...'
-    );
-
-    console.log('');
 
     const auth =
       await startAuthentication();

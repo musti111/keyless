@@ -41,12 +41,10 @@ export const db =
     DATABASE_PATH
   );
 
-// Better durability/concurrency for the MVP.
 db.pragma(
   'journal_mode = WAL'
 );
 
-// Enforce SQLite foreign keys.
 db.pragma(
   'foreign_keys = ON'
 );
@@ -63,6 +61,245 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
 `);
+
+// ==================================================
+// REGISTERED APPLICATIONS
+// ==================================================
+
+/*
+ * Applications using Keyless are registered
+ * independently from individual users.
+ *
+ * app_public_key contains PUBLIC information only.
+ *
+ * The application's private signing key must never
+ * be stored in this database.
+ */
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS registered_apps (
+    app_id TEXT PRIMARY KEY,
+
+    app_name TEXT NOT NULL,
+
+    app_type TEXT NOT NULL
+      CHECK (
+        app_type IN (
+          'native',
+          'web',
+          'test'
+        )
+      ),
+
+    app_public_key TEXT,
+
+    created_at INTEGER NOT NULL,
+
+    disabled_at INTEGER
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_registered_apps_active
+  ON registered_apps (
+    disabled_at
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_registered_apps_type
+  ON registered_apps (
+    app_type
+  );
+`);
+
+// ==================================================
+// REGISTERED APPLICATION ORIGINS
+// ==================================================
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS registered_app_origins (
+    app_id TEXT NOT NULL,
+
+    origin TEXT NOT NULL,
+
+    created_at INTEGER NOT NULL,
+
+    PRIMARY KEY (
+      app_id,
+      origin
+    ),
+
+    FOREIGN KEY (
+      app_id
+    )
+    REFERENCES registered_apps (
+      app_id
+    )
+    ON DELETE CASCADE
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_registered_app_origins_origin
+  ON registered_app_origins (
+    origin
+  );
+`);
+
+// ==================================================
+// BUILT-IN DEVELOPMENT APPLICATIONS
+// ==================================================
+
+const DEMO_APP_ID =
+  'demoapp';
+
+const DEMO_APP_NAME =
+  'DemoApp';
+
+const DEMO_APP_TYPE =
+  'native';
+
+/*
+ * PUBLIC key only.
+ *
+ * The matching private key remains inside:
+ *
+ * desktop/.keyless/apps/demoapp/demoapp-private.pem
+ *
+ * That private key must never be copied here.
+ */
+const DEMO_APP_PUBLIC_KEY =
+  `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAAY3ApOJANwzTLovkg/1Qxztfti+I9L5ufmem5GBnL68=
+-----END PUBLIC KEY-----
+`;
+
+type RegisteredAppRow = {
+  app_id: string;
+  app_name: string;
+  app_type: string;
+
+  app_public_key:
+    | string
+    | null;
+
+  created_at: number;
+
+  disabled_at:
+    | number
+    | null;
+};
+
+const existingDemoApp =
+  db.prepare(`
+    SELECT
+      app_id,
+      app_name,
+      app_type,
+      app_public_key,
+      created_at,
+      disabled_at
+    FROM registered_apps
+    WHERE app_id = ?
+  `).get(
+    DEMO_APP_ID
+  ) as
+    | RegisteredAppRow
+    | undefined;
+
+if (!existingDemoApp) {
+  db.prepare(`
+    INSERT INTO registered_apps (
+      app_id,
+      app_name,
+      app_type,
+      app_public_key,
+      created_at,
+      disabled_at
+    )
+    VALUES (
+      ?, ?, ?, ?, ?, NULL
+    )
+  `).run(
+    DEMO_APP_ID,
+    DEMO_APP_NAME,
+    DEMO_APP_TYPE,
+    DEMO_APP_PUBLIC_KEY,
+    Date.now()
+  );
+
+  console.log(
+    'Registered Keyless application: DemoApp'
+  );
+
+  console.log(
+    '✓ DemoApp public key registered'
+  );
+} else {
+  /*
+   * Never silently replace an application's
+   * cryptographic identity.
+   *
+   * If a public key already exists and differs
+   * from the expected key, stop immediately.
+   */
+  if (
+    existingDemoApp.app_public_key &&
+    existingDemoApp.app_public_key.trim() !==
+      DEMO_APP_PUBLIC_KEY.trim()
+  ) {
+    throw new Error(
+      'DemoApp public key mismatch. Refusing to silently replace the registered application identity.'
+    );
+  }
+
+  /*
+   * If this is the first run after adding
+   * application cryptographic identities,
+   * app_public_key will still be NULL.
+   *
+   * In that case we initialise it once.
+   */
+  if (
+    !existingDemoApp.app_public_key
+  ) {
+    db.prepare(`
+      UPDATE registered_apps
+      SET
+        app_name = ?,
+        app_type = ?,
+        app_public_key = ?,
+        disabled_at = NULL
+      WHERE app_id = ?
+    `).run(
+      DEMO_APP_NAME,
+      DEMO_APP_TYPE,
+      DEMO_APP_PUBLIC_KEY,
+      DEMO_APP_ID
+    );
+
+    console.log(
+      '✓ DemoApp public key registered'
+    );
+  } else {
+    db.prepare(`
+      UPDATE registered_apps
+      SET
+        app_name = ?,
+        app_type = ?,
+        disabled_at = NULL
+      WHERE app_id = ?
+    `).run(
+      DEMO_APP_NAME,
+      DEMO_APP_TYPE,
+      DEMO_APP_ID
+    );
+  }
+}
 
 // ==================================================
 // TRUSTED COMPUTERS
@@ -165,6 +402,103 @@ db.exec(`
 `);
 
 // ==================================================
+// APPLICATION AUTHENTICATION PROOFS
+// ==================================================
+
+/*
+ * Before a registered application can ask Keyless
+ * to create a desktop authentication proof, the
+ * application must prove possession of its own
+ * private Ed25519 key.
+ *
+ * The server stores only:
+ *
+ * - a one-time random challenge
+ * - the registered app ID
+ * - the trusted computer context
+ * - expiry / consumption state
+ *
+ * No application private key is stored here.
+ */
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS app_auth_proofs (
+    app_proof_id TEXT PRIMARY KEY,
+
+    challenge TEXT NOT NULL,
+
+    credential_id TEXT NOT NULL,
+
+    computer_device_id TEXT NOT NULL,
+    computer_public_key TEXT NOT NULL,
+
+    app_id TEXT NOT NULL,
+
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+
+    status TEXT NOT NULL
+      CHECK (
+        status IN (
+          'pending',
+          'used',
+          'expired'
+        )
+      ),
+
+    used_at INTEGER,
+
+    FOREIGN KEY (
+      credential_id
+    )
+    REFERENCES credentials (
+      credential_id
+    )
+    ON DELETE CASCADE,
+
+    FOREIGN KEY (
+      app_id
+    )
+    REFERENCES registered_apps (
+      app_id
+    )
+    ON DELETE CASCADE
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_app_auth_proof_app
+  ON app_auth_proofs (
+    app_id
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_app_auth_proof_computer
+  ON app_auth_proofs (
+    computer_device_id
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_app_auth_proof_status
+  ON app_auth_proofs (
+    status
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_app_auth_proof_expires
+  ON app_auth_proofs (
+    expires_at
+  );
+`);
+
+// ==================================================
 // AUTHENTICATION SESSIONS
 // ==================================================
 
@@ -237,21 +571,17 @@ db.exec(`
   );
 `);
 
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_auth_app
+  ON auth_sessions (
+    app_id
+  );
+`);
+
 // ==================================================
 // DESKTOP AUTHENTICATION PROOFS
 // ==================================================
-
-/*
- * Before a trusted computer can create
- * a phone sign-in request, the server
- * will issue it a one-time challenge.
- *
- * The computer must sign the challenge
- * with the private Ed25519 key created
- * when the desktop identity was made.
- *
- * A proof can only be used once.
- */
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS desktop_auth_proofs (
@@ -312,6 +642,14 @@ db.exec(`
     idx_desktop_proof_expires
   ON desktop_auth_proofs (
     expires_at
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_desktop_proof_app
+  ON desktop_auth_proofs (
+    app_id
   );
 `);
 
