@@ -42,6 +42,18 @@ export type AuthSession = {
   appId: string;
   appName: string;
 
+  /*
+   * Native app authentication:
+   *   origin = null
+   *
+   * Web authentication:
+   *   origin = the exact registered browser origin,
+   *   for example http://localhost:4000
+   */
+  origin:
+    | string
+    | null;
+
   createdAt: number;
   expiresAt: number;
 
@@ -116,6 +128,10 @@ export type AuthApprovalResponse = {
   appId: string;
   appName: string;
 
+  origin:
+    | string
+    | null;
+
   approvedAt: number;
 };
 
@@ -130,6 +146,10 @@ export type AuthDenialResponse = {
 
   appId: string;
   appName: string;
+
+  origin:
+    | string
+    | null;
 };
 
 export type ComputerRevocationResponse = {
@@ -441,6 +461,12 @@ export async function getAuthSession(
 //   2. performed device authentication
 //   3. signed the exact auth context
 //
+// For a web request, that exact context includes the
+// registered browser origin returned by the server.
+//
+// For a native app request, origin is null and the
+// existing native signing format remains unchanged.
+//
 // Only the credential ID and resulting signature
 // are sent to the server.
 //
@@ -501,6 +527,7 @@ export async function approveAuthRequest(
 //   computerPublicKey
 //   appId
 //   appName
+//   origin (for web requests)
 //   action: deny
 //
 // The server verifies that signature using the

@@ -67,6 +67,10 @@ export type AuthSigningContext = {
 
   appId: string;
   appName: string;
+
+  origin?:
+    | string
+    | null;
 };
 
 // ==================================================
@@ -82,6 +86,10 @@ export type AuthDenySigningContext = {
 
   appId: string;
   appName: string;
+
+  origin?:
+    | string
+    | null;
 };
 
 // ==================================================
@@ -403,6 +411,7 @@ export async function signPairingContext(
 //   computer
 //   paired desktop public key
 //   application
+//   website origin, when the request is for a web app
 //
 // The backend reconstructs this exact JSON message
 // before verifying the Ed25519 signature.
@@ -411,29 +420,65 @@ export async function signPairingContext(
 export async function signAuthContext(
   context: AuthSigningContext
 ): Promise<SignedKeylessMessage> {
+  /*
+   * Web authentication requests must bind the exact
+   * registered website origin into the phone signature.
+   *
+   * Native application requests do not have an origin.
+   * For those requests, keep the existing canonical
+   * JSON byte-for-byte compatible with the original
+   * DemoApp signing format.
+   */
+
   const message =
-    JSON.stringify({
-      type:
-        'keyless-auth-v1',
+    context.origin
+      ? JSON.stringify({
+          type:
+            'keyless-auth-v1',
 
-      authId:
-        context.authId,
+          authId:
+            context.authId,
 
-      challenge:
-        context.challenge,
+          challenge:
+            context.challenge,
 
-      computerDeviceId:
-        context.computerDeviceId,
+          computerDeviceId:
+            context.computerDeviceId,
 
-      computerPublicKey:
-        context.computerPublicKey,
+          computerPublicKey:
+            context.computerPublicKey,
 
-      appId:
-        context.appId,
+          appId:
+            context.appId,
 
-      appName:
-        context.appName,
-    });
+          appName:
+            context.appName,
+
+          origin:
+            context.origin,
+        })
+      : JSON.stringify({
+          type:
+            'keyless-auth-v1',
+
+          authId:
+            context.authId,
+
+          challenge:
+            context.challenge,
+
+          computerDeviceId:
+            context.computerDeviceId,
+
+          computerPublicKey:
+            context.computerPublicKey,
+
+          appId:
+            context.appId,
+
+          appName:
+            context.appName,
+        });
 
   return signMessage(
     message
@@ -479,32 +524,68 @@ export async function signAuthContext(
 export async function signAuthDenyContext(
   context: AuthDenySigningContext
 ): Promise<SignedKeylessMessage> {
+  /*
+   * Denials for web requests are origin-bound too.
+   *
+   * Keep native application denial messages in their
+   * original format when no web origin is present.
+   */
+
   const message =
-    JSON.stringify({
-      type:
-        'keyless-auth-deny-v1',
+    context.origin
+      ? JSON.stringify({
+          type:
+            'keyless-auth-deny-v1',
 
-      authId:
-        context.authId,
+          authId:
+            context.authId,
 
-      challenge:
-        context.challenge,
+          challenge:
+            context.challenge,
 
-      computerDeviceId:
-        context.computerDeviceId,
+          computerDeviceId:
+            context.computerDeviceId,
 
-      computerPublicKey:
-        context.computerPublicKey,
+          computerPublicKey:
+            context.computerPublicKey,
 
-      appId:
-        context.appId,
+          appId:
+            context.appId,
 
-      appName:
-        context.appName,
+          appName:
+            context.appName,
 
-      action:
-        'deny',
-    });
+          origin:
+            context.origin,
+
+          action:
+            'deny',
+        })
+      : JSON.stringify({
+          type:
+            'keyless-auth-deny-v1',
+
+          authId:
+            context.authId,
+
+          challenge:
+            context.challenge,
+
+          computerDeviceId:
+            context.computerDeviceId,
+
+          computerPublicKey:
+            context.computerPublicKey,
+
+          appId:
+            context.appId,
+
+          appName:
+            context.appName,
+
+          action:
+            'deny',
+        });
 
   return signMessage(
     message

@@ -624,7 +624,7 @@ export default function App() {
       ) {
         Alert.alert(
           'Sign-in expired',
-          'This sign-in request has expired. Start a new request from DemoApp.'
+          'This sign-in request has expired. Start a new request from the app or website.'
         );
 
         setSelectedAuthRequest(
@@ -696,6 +696,10 @@ export default function App() {
        * - computer public key
        * - application ID
        * - application name
+       * - exact registered web origin, when present
+       *
+       * Native app requests keep origin = null, so
+       * their existing signing format remains unchanged.
        */
       const signed =
         await signAuthContext({
@@ -716,11 +720,21 @@ export default function App() {
 
           appName:
             currentRequest.appName,
+
+          origin:
+            currentRequest.origin,
         });
 
       console.log(
         'Context-bound authentication request signed by phone'
       );
+
+      if (currentRequest.origin) {
+        console.log(
+          'Approved web origin:',
+          currentRequest.origin
+        );
+      }
 
       /*
        * Send the signature to the backend.
@@ -797,7 +811,7 @@ export default function App() {
       ) {
         Alert.alert(
           'Sign-in expired',
-          'This sign-in request has expired. Start a new request from DemoApp.'
+          'This sign-in request has expired. Start a new request from the app or website.'
         );
 
         setSelectedAuthRequest(
@@ -849,6 +863,10 @@ export default function App() {
        * cannot be reused to deny a request and a denial
        * signature cannot be reused to approve one.
        *
+       * Web denials also include the exact registered
+       * website origin. Native app denials keep the
+       * existing no-origin format.
+       *
        * The phone private key never leaves this device.
        */
       const signed =
@@ -870,11 +888,21 @@ export default function App() {
 
           appName:
             currentRequest.appName,
+
+          origin:
+            currentRequest.origin,
         });
 
       console.log(
         'Context-bound sign-in denial signed by phone'
       );
+
+      if (currentRequest.origin) {
+        console.log(
+          'Denied web origin:',
+          currentRequest.origin
+        );
+      }
 
       /*
        * Send only the credential ID and signature.

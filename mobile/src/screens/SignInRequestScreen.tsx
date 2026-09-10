@@ -32,6 +32,17 @@ export default function SignInRequestScreen({
   onDeny,
   onBack,
 }: Props) {
+  const appInitial =
+    request.appName
+      .trim()
+      .charAt(0)
+      .toUpperCase() || 'K';
+
+  const isWebRequest =
+    Boolean(
+      request.origin
+    );
+
   return (
     <SafeAreaView
       style={styles.container}
@@ -56,7 +67,7 @@ export default function SignInRequestScreen({
         <View style={styles.hero}>
           <View style={styles.appIcon}>
             <Text style={styles.appIconText}>
-              D
+              {appInitial}
             </Text>
           </View>
 
@@ -69,9 +80,9 @@ export default function SignInRequestScreen({
           </Text>
 
           <Text style={styles.subtitle}>
-            {request.appName} is asking
-            Keyless to verify your identity
-            on this computer.
+            {isWebRequest
+              ? `${request.appName} is asking Keyless to verify your identity for this website on this computer.`
+              : `${request.appName} is asking Keyless to verify your identity on this computer.`}
           </Text>
 
           {/* REQUEST DETAILS */}
@@ -88,6 +99,27 @@ export default function SignInRequestScreen({
                 </Text>
               </View>
             </View>
+
+            {isWebRequest ? (
+              <>
+                <View style={styles.divider} />
+
+                <View style={styles.detailRow}>
+                  <View style={styles.flex}>
+                    <Text style={styles.detailLabel}>
+                      Website
+                    </Text>
+
+                    <Text
+                      style={styles.originValue}
+                      selectable
+                    >
+                      {request.origin}
+                    </Text>
+                  </View>
+                </View>
+              </>
+            ) : null}
 
             <View style={styles.divider} />
 
@@ -154,10 +186,9 @@ export default function SignInRequestScreen({
               </Text>
 
               <Text style={styles.securityText}>
-                Only approve this request if
-                you are currently trying to
-                sign in to {request.appName} on{' '}
-                {request.computerName}.
+                {isWebRequest
+                  ? `Only approve if you are currently trying to sign in to ${request.appName} at ${request.origin} on ${request.computerName}.`
+                  : `Only approve this request if you are currently trying to sign in to ${request.appName} on ${request.computerName}.`}
               </Text>
             </View>
           </View>
@@ -304,6 +335,14 @@ const styles =
       marginTop: 5,
       color: '#111111',
       fontSize: 16,
+      fontWeight: '600',
+    },
+
+    originValue: {
+      marginTop: 5,
+      color: '#111111',
+      fontSize: 14,
+      lineHeight: 20,
       fontWeight: '600',
     },
 
