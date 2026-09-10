@@ -1,5 +1,5 @@
 import {
-  createDesktopIdentity,
+  getOrCreateDesktopIdentity,
 } from './identity';
 
 import QRCode from 'qrcode';
@@ -13,10 +13,30 @@ async function main() {
   console.log('---------------');
   console.log('');
 
-  const identity =
-    createDesktopIdentity();
+  /*
+   * Load the existing desktop identity if one
+   * already exists.
+   *
+   * This is important because revoking a trusted
+   * computer should NOT destroy or regenerate the
+   * computer's private key.
+   *
+   * If .keyless already exists, Keyless reuses:
+   *
+   *   device ID
+   *   public key
+   *   private key
+   *
+   * A new identity is created only if this computer
+   * has never had a Keyless desktop identity before.
+   */
 
-  console.log('Desktop identity ready');
+  const identity =
+    getOrCreateDesktopIdentity();
+
+  console.log(
+    'Desktop identity ready'
+  );
 
   console.log(
     `Device name: ${identity.deviceName}`
@@ -27,47 +47,58 @@ async function main() {
   );
 
   console.log('');
+
   console.log(
     'Starting secure pairing request...'
   );
 
-  const response = await fetch(
-    `${KEYLESS_SERVER}/pairing/start`,
-    {
-      method: 'POST',
+  const response =
+    await fetch(
+      `${KEYLESS_SERVER}/pairing/start`,
+      {
+        method: 'POST',
 
-      headers: {
-        'Content-Type':
-          'application/json',
-      },
+        headers: {
+          'Content-Type':
+            'application/json',
+        },
 
-      body: JSON.stringify({
-        computerDeviceId:
-          identity.deviceId,
+        body: JSON.stringify({
+          computerDeviceId:
+            identity.deviceId,
 
-        computerName:
-          identity.deviceName,
+          computerName:
+            identity.deviceName,
 
-        computerPublicKey:
-          identity.publicKey,
-      }),
-    }
-  );
+          computerPublicKey:
+            identity.publicKey,
+        }),
+      }
+    );
 
   if (!response.ok) {
+    const errorText =
+      await response.text();
+
     throw new Error(
-      await response.text()
+      `Could not start pairing: ${errorText}`
     );
   }
 
   const pairing =
     await response.json();
 
-  const qrPayload = JSON.stringify({
-    type: 'keyless-pairing',
-    version: 1,
-    pairingId: pairing.pairingId,
-  });
+  const qrPayload =
+    JSON.stringify({
+      type:
+        'keyless-pairing',
+
+      version:
+        1,
+
+      pairingId:
+        pairing.pairingId,
+    });
 
   console.log('');
   console.log(
@@ -85,12 +116,17 @@ async function main() {
     await QRCode.toString(
       qrPayload,
       {
-        type: 'terminal',
-        small: true,
+        type:
+          'terminal',
+
+        small:
+          true,
       }
     );
 
-  console.log(qrCode);
+  console.log(
+    qrCode
+  );
 
   console.log('');
   console.log(
@@ -109,11 +145,15 @@ async function main() {
   console.log('');
 }
 
-main().catch((error) => {
-  console.error('');
-  console.error(
-    'Keyless Desktop error:'
-  );
+main().catch(
+  (error) => {
+    console.error('');
+    console.error(
+      'Keyless Desktop error:'
+    );
 
-  console.error(error);
-});
+    console.error(
+      error
+    );
+  }
+);

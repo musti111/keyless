@@ -20,6 +20,7 @@ import {
   hasKeylessIdentity,
   signAuthContext,
   signAuthDenyContext,
+  signComputerRevocationContext,
   signPairingContext,
 } from './src/crypto/identity';
 
@@ -30,8 +31,10 @@ import {
   AuthSession,
   getAuthSession,
   getPairingSession,
+  getTrustedComputers,
   PairingSession,
   registerCredential,
+  revokeTrustedComputer,
 } from './src/api/keyless';
 
 import PairingScanner from './src/components/PairingScanner';
@@ -73,6 +76,11 @@ export default function App() {
 
   const [approvingAuth, setApprovingAuth] =
     useState(false);
+
+  const [
+    revokingComputer,
+    setRevokingComputer,
+  ] = useState(false);
 
   const [pairingId, setPairingId] =
     useState('');
@@ -137,9 +145,34 @@ export default function App() {
               console.log(
                 'Existing Keyless credential registered with backend'
               );
+
+              /*
+               * The backend is authoritative for whether a
+               * computer is still trusted.
+               *
+               * Refresh the phone's in-memory trusted-computer
+               * list so a previously revoked computer is not
+               * shown again after restarting the app.
+               */
+              const serverTrustedComputers =
+                await getTrustedComputers(
+                  identity.credentialId
+                );
+
+              setTrustedComputers(
+                serverTrustedComputers.map(
+                  (computer) => ({
+                    computerName:
+                      computer.computerName,
+
+                    computerDeviceId:
+                      computer.computerDeviceId,
+                  })
+                )
+              );
             } catch (error) {
               console.warn(
-                'Could not register existing credential with backend:',
+                'Could not register or refresh existing Keyless state:',
                 error
               );
             }
@@ -314,6 +347,222 @@ export default function App() {
     setScreen(
       'biometricProtected'
     );
+  }
+
+  // ==================================================
+  // REVOKE TRUSTED COMPUTER
+  // ==================================================
+
+  function handleRevokeComputer(
+    computerDeviceId: string
+  ) {
+    if (revokingComputer) {
+      return;
+    }
+
+    const computer =
+      trustedComputers.find(
+        (item) =>
+          item.computerDeviceId ===
+          computerDeviceId
+      );
+
+    const computerName =
+      computer?.computerName ??
+      'this computer';
+
+    Alert.alert(
+      'Revoke computer?',
+      `${computerName} will no longer be able to start Keyless sign-ins until it is paired again.`,
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+        },
+        {
+          text: 'Revoke',
+          style: 'destructive',
+          onPress: () => {
+            void performComputerRevocation(
+              computerDeviceId
+            );
+          },
+        },
+      ]
+    );
+  }
+
+  async function performComputerRevocation(
+    computerDeviceId: string
+  ) {
+    try {
+      setRevokingComputer(true);
+
+      /*
+       * Load the phone's existing public identity.
+       *
+       * The private key is NOT returned by this
+       * function and is never sent to the backend.
+       */
+      const identity =
+        await getKeylessIdentity();
+
+      /*
+       * Fetch the CURRENT trusted-computer
+       * relationship from the backend.
+       *
+       * This gives the phone the authoritative
+       * computer public key and pairedAt value
+       * that must be bound into the signature.
+       */
+      const serverTrustedComputers =
+        await getTrustedComputers(
+          identity.credentialId
+        );
+
+      const trustedComputer =
+        serverTrustedComputers.find(
+          (computer) =>
+            computer.computerDeviceId ===
+            computerDeviceId
+        );
+
+      if (!trustedComputer) {
+        /*
+         * The backend already considers this
+         * relationship inactive. Remove it from
+         * the current phone UI as well.
+         */
+        setTrustedComputers(
+          (current) =>
+            current.filter(
+              (computer) =>
+                computer.computerDeviceId !==
+                computerDeviceId
+            )
+        );
+
+        Alert.alert(
+          'Computer no longer trusted',
+          'This computer is already no longer trusted by Keyless.'
+        );
+
+        return;
+      }
+
+      /*
+       * Revocation is a persistent security action,
+       * so require device verification before the
+       * phone signs it.
+       *
+       * Keyless never receives fingerprint or face
+       * data; verification is handled by the OS.
+       */
+      const verified =
+        await verifyBiometric(
+          `Revoke ${trustedComputer.computerName}`
+        );
+
+      if (!verified) {
+        return;
+      }
+
+      /*
+       * Sign the exact current trust relationship.
+       *
+       * pairedAt acts as a trust-version binding.
+       * If the same computer is paired again later,
+       * an old revocation signature will not match
+       * the new relationship.
+       */
+      const signed =
+        await signComputerRevocationContext({
+          credentialId:
+            trustedComputer.credentialId,
+
+          computerDeviceId:
+            trustedComputer.computerDeviceId,
+
+          computerPublicKey:
+            trustedComputer.computerPublicKey,
+
+          pairedAt:
+            trustedComputer.pairedAt,
+        });
+
+      console.log(
+        'Trusted-computer revocation signed by phone'
+      );
+
+      /*
+       * Send the signature to the backend.
+       *
+       * The phone private key never leaves the
+       * device.
+       */
+      const result =
+        await revokeTrustedComputer(
+          trustedComputer.computerDeviceId,
+          signed.credentialId,
+          trustedComputer.pairedAt,
+          signed.signature
+        );
+
+      console.log(
+        'Trusted computer revoked:',
+        result
+      );
+
+      /*
+       * Remove the revoked computer from the
+       * current in-memory phone UI immediately.
+       *
+       * On future app launches the server-side
+       * trusted-computer list is refreshed again,
+       * so the revoked relationship stays hidden.
+       */
+      setTrustedComputers(
+        (current) =>
+          current.filter(
+            (computer) =>
+              computer.computerDeviceId !==
+              trustedComputer.computerDeviceId
+          )
+      );
+
+      /*
+       * If the currently selected request belongs
+       * to this computer, clear it. The server also
+       * expires pending requests for the revoked
+       * relationship.
+       */
+      setSelectedAuthRequest(
+        (current) =>
+          current?.computerDeviceId ===
+          trustedComputer.computerDeviceId
+            ? null
+            : current
+      );
+
+      Alert.alert(
+        'Computer revoked',
+        `${trustedComputer.computerName} can no longer start Keyless sign-ins. Pair it again if you want to trust it in the future.`
+      );
+    } catch (error) {
+      console.error(
+        'Trusted computer revocation failed:',
+        error
+      );
+
+      Alert.alert(
+        'Could not revoke computer',
+        error instanceof Error
+          ? error.message
+          : 'Keyless could not securely revoke this computer.'
+      );
+    } finally {
+      setRevokingComputer(false);
+    }
   }
 
   // ==================================================
@@ -1001,11 +1250,17 @@ export default function App() {
         computerDeviceId={
           trustedComputer?.computerDeviceId
         }
+        revokingComputer={
+          revokingComputer
+        }
         onConnectComputer={
           handleConnectComputerFromHome
         }
         onReviewSignIn={
           handleReviewSignIn
+        }
+        onRevokeComputer={
+          handleRevokeComputer
         }
       />
     );

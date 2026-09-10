@@ -57,6 +57,34 @@ export type AuthSession = {
 };
 
 // ==================================================
+// TRUSTED COMPUTER
+// ==================================================
+//
+// This represents the server-side trusted-computer
+// relationship.
+//
+// pairedAt is important because it acts as the
+// version of this trust relationship.
+//
+// If the computer is revoked and later paired again,
+// the new relationship receives a different pairedAt.
+// ==================================================
+
+export type ServerTrustedComputer = {
+  credentialId: string;
+
+  computerDeviceId: string;
+  computerName: string;
+  computerPublicKey: string;
+
+  pairedAt: number;
+
+  revokedAt:
+    | number
+    | null;
+};
+
+// ==================================================
 // RESPONSE TYPES
 // ==================================================
 
@@ -102,6 +130,18 @@ export type AuthDenialResponse = {
 
   appId: string;
   appName: string;
+};
+
+export type ComputerRevocationResponse = {
+  status: 'revoked';
+
+  credentialId: string;
+
+  computerDeviceId: string;
+  computerName: string;
+
+  pairedAt: number;
+  revokedAt: number;
 };
 
 // ==================================================
@@ -223,6 +263,108 @@ export async function approvePairing(
 
         body: JSON.stringify({
           credentialId,
+          signature,
+        }),
+      }
+    );
+
+  if (!response.ok) {
+    throw new Error(
+      await getErrorMessage(
+        response
+      )
+    );
+  }
+
+  return response.json();
+}
+
+// ==================================================
+// GET SERVER TRUSTED COMPUTERS
+// ==================================================
+//
+// The phone fetches the CURRENT relationship from
+// the server before signing a revocation.
+//
+// This is important because we do not want the phone
+// blindly signing stale local data.
+//
+// The server supplies:
+//
+//   computerDeviceId
+//   computerPublicKey
+//   pairedAt
+//
+// which are then cryptographically bound into the
+// phone's revocation signature.
+// ==================================================
+
+export async function getTrustedComputers(
+  credentialId: string
+): Promise<ServerTrustedComputer[]> {
+  const response =
+    await fetch(
+      `${KEYLESS_SERVER}/trusted-computers/${encodeURIComponent(
+        credentialId
+      )}`
+    );
+
+  if (!response.ok) {
+    throw new Error(
+      await getErrorMessage(
+        response
+      )
+    );
+  }
+
+  return response.json();
+}
+
+// ==================================================
+// REVOKE TRUSTED COMPUTER
+// ==================================================
+//
+// Before calling this function, the phone has already:
+//
+//   1. fetched the current server trust relationship
+//   2. created the exact revocation context
+//   3. signed that context using the phone private key
+//
+// Only:
+//
+//   credentialId
+//   pairedAt
+//   signature
+//
+// are sent in the request body.
+//
+// computerDeviceId is carried in the URL.
+//
+// The phone private key is NEVER transmitted.
+// ==================================================
+
+export async function revokeTrustedComputer(
+  computerDeviceId: string,
+  credentialId: string,
+  pairedAt: number,
+  signature: string
+): Promise<ComputerRevocationResponse> {
+  const response =
+    await fetch(
+      `${KEYLESS_SERVER}/trusted-computers/${encodeURIComponent(
+        computerDeviceId
+      )}/revoke`,
+      {
+        method: 'POST',
+
+        headers: {
+          'Content-Type':
+            'application/json',
+        },
+
+        body: JSON.stringify({
+          credentialId,
+          pairedAt,
           signature,
         }),
       }

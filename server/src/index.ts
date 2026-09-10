@@ -345,6 +345,30 @@ function createAuthDenyMessage(
   });
 }
 
+function createComputerRevocationMessage(
+  trustedComputer: TrustedComputerRow
+): string {
+  return JSON.stringify({
+    type:
+      'keyless-computer-revoke-v1',
+
+    credentialId:
+      trustedComputer.credential_id,
+
+    computerDeviceId:
+      trustedComputer.computer_device_id,
+
+    computerPublicKey:
+      trustedComputer.computer_public_key,
+
+    pairedAt:
+      trustedComputer.paired_at,
+
+    action:
+      'revoke',
+  });
+}
+
 // ==================================================
 // DESKTOP PROOF HELPERS
 // ==================================================
@@ -1008,6 +1032,344 @@ app.post(
         session.computer_name,
 
       credentialId,
+    });
+  }
+);
+
+// ==================================================
+// LIST ACTIVE TRUSTED COMPUTERS FOR PHONE
+// ==================================================
+
+app.get(
+  '/trusted-computers/:credentialId',
+  (req, res) => {
+    const credentialId =
+      req.params.credentialId;
+
+    const credential =
+      db.prepare(`
+        SELECT
+          credential_id,
+          public_key,
+          device_name,
+          created_at
+        FROM credentials
+        WHERE credential_id = ?
+      `).get(
+        credentialId
+      ) as
+        | CredentialRow
+        | undefined;
+
+    if (!credential) {
+      return res
+        .status(404)
+        .json({
+          error:
+            'Credential not registered',
+        });
+    }
+
+    const trustedComputers =
+      db.prepare(`
+        SELECT
+          credential_id,
+          computer_device_id,
+          computer_name,
+          computer_public_key,
+          paired_at,
+          revoked_at
+        FROM trusted_computers
+        WHERE credential_id = ?
+          AND revoked_at IS NULL
+        ORDER BY paired_at DESC
+      `).all(
+        credentialId
+      ) as TrustedComputerRow[];
+
+    return res.json(
+      trustedComputers.map(
+        (computer) => ({
+          credentialId:
+            computer.credential_id,
+
+          computerDeviceId:
+            computer.computer_device_id,
+
+          computerName:
+            computer.computer_name,
+
+          computerPublicKey:
+            computer.computer_public_key,
+
+          pairedAt:
+            computer.paired_at,
+
+          revokedAt:
+            computer.revoked_at,
+        })
+      )
+    );
+  }
+);
+
+// ==================================================
+// REVOKE TRUSTED COMPUTER FROM PHONE
+// ==================================================
+
+app.post(
+  '/trusted-computers/:computerDeviceId/revoke',
+  (req, res) => {
+    const computerDeviceId =
+      req.params.computerDeviceId;
+
+    const {
+      credentialId,
+      pairedAt,
+      signature,
+    } = req.body;
+
+    if (
+      typeof credentialId !==
+        'string' ||
+      typeof pairedAt !==
+        'number' ||
+      !Number.isFinite(
+        pairedAt
+      ) ||
+      typeof signature !==
+        'string' ||
+      !credentialId ||
+      !computerDeviceId ||
+      !signature
+    ) {
+      return res
+        .status(400)
+        .json({
+          error:
+            'credentialId, pairedAt and signature are required',
+        });
+    }
+
+    const credential =
+      db.prepare(`
+        SELECT
+          credential_id,
+          public_key,
+          device_name,
+          created_at
+        FROM credentials
+        WHERE credential_id = ?
+      `).get(
+        credentialId
+      ) as
+        | CredentialRow
+        | undefined;
+
+    if (!credential) {
+      return res
+        .status(404)
+        .json({
+          error:
+            'Credential not registered',
+        });
+    }
+
+    const trustedComputer =
+      db.prepare(`
+        SELECT
+          credential_id,
+          computer_device_id,
+          computer_name,
+          computer_public_key,
+          paired_at,
+          revoked_at
+        FROM trusted_computers
+        WHERE credential_id = ?
+          AND computer_device_id = ?
+          AND revoked_at IS NULL
+      `).get(
+        credentialId,
+        computerDeviceId
+      ) as
+        | TrustedComputerRow
+        | undefined;
+
+    if (!trustedComputer) {
+      return res
+        .status(404)
+        .json({
+          error:
+            'Active trusted computer not found',
+        });
+    }
+
+    /*
+     * pairedAt acts as the trust-version binding.
+     *
+     * If this same computer is revoked and later
+     * paired again, the new pairing receives a new
+     * pairedAt value.
+     *
+     * That means an old signed revocation cannot be
+     * replayed against the newly paired relationship.
+     */
+    if (
+      trustedComputer.paired_at !==
+      pairedAt
+    ) {
+      return res
+        .status(409)
+        .json({
+          error:
+            'Trusted computer revocation context is stale',
+        });
+    }
+
+    /*
+     * The revocation message is signed by the phone
+     * credential. The server stores only the phone's
+     * public key, which is enough to verify the action
+     * but not enough to create it.
+     */
+    const revocationMessage =
+      createComputerRevocationMessage(
+        trustedComputer
+      );
+
+    const signatureValid =
+      verifyPhoneSignature(
+        revocationMessage,
+        signature,
+        credential.public_key
+      );
+
+    if (!signatureValid) {
+      return res
+        .status(401)
+        .json({
+          error:
+            'Invalid computer revocation signature',
+        });
+    }
+
+    const revokedAt =
+      Date.now();
+
+    const transaction =
+      db.transaction(() => {
+        const revokeResult =
+          db.prepare(`
+            UPDATE trusted_computers
+            SET revoked_at = ?
+            WHERE credential_id = ?
+              AND computer_device_id = ?
+              AND paired_at = ?
+              AND revoked_at IS NULL
+          `).run(
+            revokedAt,
+            credentialId,
+            computerDeviceId,
+            pairedAt
+          );
+
+        if (
+          revokeResult.changes !==
+          1
+        ) {
+          throw new Error(
+            'Trusted computer could not be revoked'
+          );
+        }
+
+        /*
+         * Any unfinished proof belonging to the
+         * revoked relationship is closed immediately.
+         */
+        db.prepare(`
+          UPDATE desktop_auth_proofs
+          SET status = 'expired'
+          WHERE credential_id = ?
+            AND computer_device_id = ?
+            AND status = 'pending'
+        `).run(
+          credentialId,
+          computerDeviceId
+        );
+
+        /*
+         * Any authentication request already waiting
+         * for phone approval is also closed.
+         *
+         * Completed approvals are not modified.
+         */
+        db.prepare(`
+          UPDATE auth_sessions
+          SET status = 'expired'
+          WHERE credential_id = ?
+            AND computer_device_id = ?
+            AND status = 'pending'
+        `).run(
+          credentialId,
+          computerDeviceId
+        );
+      });
+
+    try {
+      transaction();
+    } catch (error) {
+      console.error(
+        'Computer revocation transaction failed:',
+        error
+      );
+
+      return res
+        .status(409)
+        .json({
+          error:
+            'Trusted computer could not be revoked',
+        });
+    }
+
+    console.log('');
+    console.log(
+      '✗ Trusted computer cryptographically revoked'
+    );
+
+    console.log(
+      `Computer: ${trustedComputer.computer_name}`
+    );
+
+    console.log(
+      `Computer Device ID: ${trustedComputer.computer_device_id}`
+    );
+
+    console.log(
+      `Phone Credential: ${credentialId}`
+    );
+
+    console.log(
+      `Revoked At: ${revokedAt}`
+    );
+
+    console.log('');
+
+    return res.json({
+      status:
+        'revoked',
+
+      credentialId,
+
+      computerDeviceId:
+        trustedComputer.computer_device_id,
+
+      computerName:
+        trustedComputer.computer_name,
+
+      pairedAt:
+        trustedComputer.paired_at,
+
+      revokedAt,
     });
   }
 );

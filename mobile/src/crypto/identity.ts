@@ -85,6 +85,30 @@ export type AuthDenySigningContext = {
 };
 
 // ==================================================
+// TRUSTED COMPUTER REVOCATION CONTEXT
+// ==================================================
+//
+// Revocation is bound to one exact trusted-computer
+// relationship.
+//
+// pairedAt is deliberately included.
+//
+// If the same computer is later paired again, the
+// server creates a new pairedAt value. An old captured
+// revocation signature therefore cannot simply be
+// replayed against the newly paired relationship.
+// ==================================================
+
+export type ComputerRevocationSigningContext = {
+  credentialId: string;
+
+  computerDeviceId: string;
+  computerPublicKey: string;
+
+  pairedAt: number;
+};
+
+// ==================================================
 // CREATE KEYLESS IDENTITY
 // ==================================================
 
@@ -480,6 +504,91 @@ export async function signAuthDenyContext(
 
       action:
         'deny',
+    });
+
+  return signMessage(
+    message
+  );
+}
+
+// ==================================================
+// SIGN TRUSTED COMPUTER REVOCATION
+// ==================================================
+//
+// Revocation must come from the phone that owns the
+// Keyless credential.
+//
+// Knowing only:
+//
+//   credentialId
+//   computerDeviceId
+//   computerPublicKey
+//   pairedAt
+//   database contents
+//
+// is NOT enough to revoke the computer.
+//
+// The requester must produce a valid Ed25519
+// signature using the phone's private key.
+//
+// The backend reconstructs this exact JSON object
+// in this exact field order before verification.
+// ==================================================
+
+export async function signComputerRevocationContext(
+  context: ComputerRevocationSigningContext
+): Promise<SignedKeylessMessage> {
+  const {
+    credentialId,
+  } =
+    await getSigningMaterial();
+
+  /*
+   * Prevent callers from asking this phone to sign
+   * a revocation claiming to belong to a different
+   * Keyless credential.
+   */
+
+  if (
+    context.credentialId !==
+    credentialId
+  ) {
+    throw new Error(
+      'Trusted computer does not belong to this Keyless identity.'
+    );
+  }
+
+  if (
+    !context.computerDeviceId ||
+    !context.computerPublicKey ||
+    !Number.isFinite(
+      context.pairedAt
+    )
+  ) {
+    throw new Error(
+      'Trusted computer revocation context is invalid.'
+    );
+  }
+
+  const message =
+    JSON.stringify({
+      type:
+        'keyless-computer-revoke-v1',
+
+      credentialId:
+        context.credentialId,
+
+      computerDeviceId:
+        context.computerDeviceId,
+
+      computerPublicKey:
+        context.computerPublicKey,
+
+      pairedAt:
+        context.pairedAt,
+
+      action:
+        'revoke',
     });
 
   return signMessage(

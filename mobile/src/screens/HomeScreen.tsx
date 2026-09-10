@@ -23,18 +23,26 @@ type Props = {
   computerName?: string;
   computerDeviceId?: string;
 
+  revokingComputer?: boolean;
+
   onConnectComputer: () => void;
 
   onReviewSignIn: (
     request: AuthSession
+  ) => void;
+
+  onRevokeComputer: (
+    computerDeviceId: string
   ) => void;
 };
 
 export default function HomeScreen({
   computerName,
   computerDeviceId,
+  revokingComputer = false,
   onConnectComputer,
   onReviewSignIn,
+  onRevokeComputer,
 }: Props) {
   const hasComputer =
     Boolean(
@@ -560,6 +568,42 @@ export default function HomeScreen({
             >
               {computerDeviceId}
             </Text>
+
+            <TouchableOpacity
+              style={[
+                styles.revokeButton,
+
+                revokingComputer &&
+                  styles.revokeButtonDisabled,
+              ]}
+              onPress={() => {
+                if (
+                  computerDeviceId
+                ) {
+                  onRevokeComputer(
+                    computerDeviceId
+                  );
+                }
+              }}
+              disabled={
+                revokingComputer
+              }
+            >
+              {revokingComputer ? (
+                <ActivityIndicator
+                  size="small"
+                  color="#B42318"
+                />
+              ) : (
+                <Text
+                  style={
+                    styles.revokeButtonText
+                  }
+                >
+                  Revoke computer
+                </Text>
+              )}
+            </TouchableOpacity>
           </View>
         ) : (
           <View
@@ -1044,6 +1088,27 @@ const styles =
       marginTop: 4,
       color: '#55555D',
       fontSize: 11,
+    },
+
+    revokeButton: {
+      marginTop: 14,
+      height: 44,
+      borderRadius: 13,
+      borderWidth: 1,
+      borderColor: '#F0B7B2',
+      backgroundColor: '#FFF7F6',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+
+    revokeButtonDisabled: {
+      opacity: 0.55,
+    },
+
+    revokeButtonText: {
+      color: '#B42318',
+      fontSize: 13,
+      fontWeight: '600',
     },
 
     emptyCard: {
