@@ -132,6 +132,10 @@ type PendingWebTransaction = {
   createdAt: number;
   expiresAt: number;
 
+  status:
+    | 'pending'
+    | 'consumed';
+
   webSessionId:
     | string
     | null;
@@ -923,6 +927,9 @@ app.post(
           expiresAt:
             authSession.expiresAt,
 
+          status:
+            'pending',
+
           webSessionId:
             null,
         }
@@ -1096,6 +1103,79 @@ app.post(
           });
       }
 
+      // ------------------------------------------------
+      // COMPLETED TRANSACTIONS CANNOT MINT A SESSION AGAIN
+      // ------------------------------------------------
+      //
+      // After the first successful redemption, the
+      // transaction becomes consumed.
+      //
+      // A browser that ALREADY possesses the session
+      // cookie may still make an idempotent status check.
+      // But possession of the old transaction ID alone
+      // can no longer issue/reissue a login cookie.
+      // ------------------------------------------------
+
+      if (
+        transaction.status ===
+        'consumed'
+      ) {
+        const presentedSessionId =
+          readCookie(
+            req.headers.cookie,
+            WEB_SESSION_COOKIE
+          );
+
+        const existingSession =
+          transaction.webSessionId
+            ? webDemoSessions.get(
+                transaction.webSessionId
+              )
+            : undefined;
+
+        if (
+          !presentedSessionId ||
+          !transaction.webSessionId ||
+          presentedSessionId !==
+            transaction.webSessionId ||
+          !existingSession ||
+          existingSession.expiresAt <=
+            Date.now()
+        ) {
+          return res
+            .status(409)
+            .json({
+              error:
+                'Web sign-in transaction has already been consumed',
+            });
+        }
+
+        /*
+         * Important:
+         * Do NOT send Set-Cookie again here.
+         *
+         * The caller already proved possession of the
+         * Web Demo session cookie created by the first
+         * successful redemption.
+         */
+        return res.json({
+          status:
+            'approved',
+
+          appName:
+            existingSession.appName,
+
+          origin:
+            existingSession.origin,
+
+          computerName:
+            existingSession.computerName,
+
+          authenticatedAt:
+            existingSession.authenticatedAt,
+        });
+      }
+
       const statusResponse =
         await fetch(
           `${KEYLESS_SERVER}/auth/${encodeURIComponent(
@@ -1180,6 +1260,14 @@ app.post(
         authSession.status ===
           'expired'
       ) {
+        /*
+         * A denied or expired browser transaction has no
+         * legitimate future use.
+         */
+        pendingWebTransactions.delete(
+          transactionId
+        );
+
         return res.json({
           status:
             authSession.status,
@@ -1196,90 +1284,117 @@ app.post(
       }
 
       // ------------------------------------------------
-      // KEYLESS APPROVAL IS VALID.
-      // CREATE OR REUSE WEB DEMO SESSION.
+      // RACE / DOUBLE-REDEMPTION CHECK
+      // ------------------------------------------------
+      //
+      // Another status request may have been waiting on
+      // the Keyless fetch at the same time as this one.
+      // Re-read the live map entry before minting the
+      // relying-party session.
       // ------------------------------------------------
 
-      let webSessionId =
-        transaction.webSessionId;
-
-      let webSession =
-        webSessionId
-          ? webDemoSessions.get(
-              webSessionId
-            )
-          : undefined;
+      const liveTransaction =
+        pendingWebTransactions.get(
+          transactionId
+        );
 
       if (
-        !webSession ||
-        webSession.expiresAt <=
-          Date.now()
+        !liveTransaction ||
+        liveTransaction !==
+          transaction ||
+        liveTransaction.status !==
+          'pending'
       ) {
-        webSessionId =
-          createOpaqueToken();
-
-        const authenticatedAt =
-          authSession.approvedAt ??
-          Date.now();
-
-        webSession = {
-          sessionId:
-            webSessionId,
-
-          appId:
-            transaction.appId,
-
-          appName:
-            transaction.appName,
-
-          origin:
-            transaction.origin,
-
-          computerDeviceId:
-            transaction.computerDeviceId,
-
-          computerName:
-            transaction.computerName,
-
-          authenticatedAt,
-
-          expiresAt:
-            Date.now() +
-            WEB_SESSION_TTL_MS,
-        };
-
-        webDemoSessions.set(
-          webSessionId,
-          webSession
-        );
-
-        transaction.webSessionId =
-          webSessionId;
-
-        pendingWebTransactions.set(
-          transactionId,
-          transaction
-        );
-
-        console.log('');
-        console.log(
-          '✓ Web Demo relying-party session established'
-        );
-
-        console.log(
-          `App: ${webSession.appName}`
-        );
-
-        console.log(
-          `Origin: ${webSession.origin}`
-        );
-
-        console.log(
-          `Computer: ${webSession.computerName}`
-        );
-
-        console.log('');
+        return res
+          .status(409)
+          .json({
+            error:
+              'Web sign-in transaction has already been consumed',
+          });
       }
+
+      // ------------------------------------------------
+      // KEYLESS APPROVAL IS VALID.
+      // REDEEM TRANSACTION EXACTLY ONCE.
+      // ------------------------------------------------
+
+      const webSessionId =
+        createOpaqueToken();
+
+      const authenticatedAt =
+        authSession.approvedAt ??
+        Date.now();
+
+      const webSession: WebDemoSession = {
+        sessionId:
+          webSessionId,
+
+        appId:
+          transaction.appId,
+
+        appName:
+          transaction.appName,
+
+        origin:
+          transaction.origin,
+
+        computerDeviceId:
+          transaction.computerDeviceId,
+
+        computerName:
+          transaction.computerName,
+
+        authenticatedAt,
+
+        expiresAt:
+          Date.now() +
+          WEB_SESSION_TTL_MS,
+      };
+
+      /*
+       * These operations are synchronous in this
+       * prototype. Mark the transaction consumed before
+       * returning the session cookie so the old
+       * transaction ID cannot mint another login.
+       */
+      webDemoSessions.set(
+        webSessionId,
+        webSession
+      );
+
+      transaction.status =
+        'consumed';
+
+      transaction.webSessionId =
+        webSessionId;
+
+      pendingWebTransactions.set(
+        transactionId,
+        transaction
+      );
+
+      console.log('');
+      console.log(
+        '✓ Web Demo relying-party session established'
+      );
+
+      console.log(
+        '✓ Web sign-in transaction consumed'
+      );
+
+      console.log(
+        `App: ${webSession.appName}`
+      );
+
+      console.log(
+        `Origin: ${webSession.origin}`
+      );
+
+      console.log(
+        `Computer: ${webSession.computerName}`
+      );
+
+      console.log('');
 
       res.setHeader(
         'Set-Cookie',
