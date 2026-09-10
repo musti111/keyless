@@ -112,6 +112,10 @@ type AuthSessionRow = {
   app_id: string;
   app_name: string;
 
+  origin:
+    | string
+    | null;
+
   created_at: number;
   expires_at: number;
 
@@ -132,6 +136,10 @@ type AppAuthProofRow = {
   computer_public_key: string;
 
   app_id: string;
+
+  origin:
+    | string
+    | null;
 
   created_at: number;
   expires_at: number;
@@ -154,6 +162,10 @@ type DesktopAuthProofRow = {
 
   app_id: string;
   app_name: string;
+
+  origin:
+    | string
+    | null;
 
   created_at: number;
   expires_at: number;
@@ -295,6 +307,7 @@ function getAuthSession(
         computer_device_id,
         app_id,
         app_name,
+        origin,
         created_at,
         expires_at,
         status,
@@ -340,6 +353,37 @@ function createAuthMessage(
   session: AuthSessionRow,
   computerPublicKey: string
 ): string {
+  if (session.origin) {
+    return JSON.stringify({
+      type:
+        'keyless-auth-v1',
+
+      authId:
+        session.auth_id,
+
+      challenge:
+        session.challenge,
+
+      computerDeviceId:
+        session.computer_device_id,
+
+      computerPublicKey,
+
+      appId:
+        session.app_id,
+
+      appName:
+        session.app_name,
+
+      origin:
+        session.origin,
+    });
+  }
+
+  /*
+   * Keep the existing native-app canonical message
+   * byte-for-byte compatible.
+   */
   return JSON.stringify({
     type:
       'keyless-auth-v1',
@@ -367,6 +411,40 @@ function createAuthDenyMessage(
   session: AuthSessionRow,
   computerPublicKey: string
 ): string {
+  if (session.origin) {
+    return JSON.stringify({
+      type:
+        'keyless-auth-deny-v1',
+
+      authId:
+        session.auth_id,
+
+      challenge:
+        session.challenge,
+
+      computerDeviceId:
+        session.computer_device_id,
+
+      computerPublicKey,
+
+      appId:
+        session.app_id,
+
+      appName:
+        session.app_name,
+
+      origin:
+        session.origin,
+
+      action:
+        'deny',
+    });
+  }
+
+  /*
+   * Keep the existing native-app canonical message
+   * byte-for-byte compatible.
+   */
   return JSON.stringify({
     type:
       'keyless-auth-deny-v1',
@@ -460,6 +538,7 @@ function getAppAuthProof(
         computer_device_id,
         computer_public_key,
         app_id,
+        origin,
         created_at,
         expires_at,
         status,
@@ -504,6 +583,35 @@ function expireAppProofIfNeeded(
 function createAppAuthProofMessage(
   proof: AppAuthProofRow
 ): string {
+  if (proof.origin) {
+    return JSON.stringify({
+      type:
+        'keyless-web-app-auth-proof-v1',
+
+      proofId:
+        proof.app_proof_id,
+
+      challenge:
+        proof.challenge,
+
+      appId:
+        proof.app_id,
+
+      computerDeviceId:
+        proof.computer_device_id,
+
+      computerPublicKey:
+        proof.computer_public_key,
+
+      origin:
+        proof.origin,
+    });
+  }
+
+  /*
+   * Native applications keep the original message
+   * format so existing DemoApp signatures remain valid.
+   */
   return JSON.stringify({
     type:
       'keyless-app-auth-proof-v1',
@@ -586,6 +694,7 @@ function getDesktopAuthProof(
         computer_public_key,
         app_id,
         app_name,
+        origin,
         created_at,
         expires_at,
         status,
@@ -630,6 +739,38 @@ function expireDesktopProofIfNeeded(
 function createDesktopAuthProofMessage(
   proof: DesktopAuthProofRow
 ): string {
+  if (proof.origin) {
+    return JSON.stringify({
+      type:
+        'keyless-desktop-auth-proof-v1',
+
+      proofId:
+        proof.proof_id,
+
+      challenge:
+        proof.challenge,
+
+      computerDeviceId:
+        proof.computer_device_id,
+
+      computerPublicKey:
+        proof.computer_public_key,
+
+      appId:
+        proof.app_id,
+
+      appName:
+        proof.app_name,
+
+      origin:
+        proof.origin,
+    });
+  }
+
+  /*
+   * Preserve the existing native-app desktop proof
+   * message when there is no web origin.
+   */
   return JSON.stringify({
     type:
       'keyless-desktop-auth-proof-v1',
@@ -1606,6 +1747,7 @@ app.post(
       computerDeviceId,
       computerPublicKey,
       appId,
+      origin,
     } = req.body;
 
     if (
@@ -1697,6 +1839,76 @@ app.post(
         });
     }
 
+    let authoritativeOrigin:
+      | string
+      | null =
+        null;
+
+    if (
+      registeredApp.app_type ===
+      'web'
+    ) {
+      if (
+        typeof origin !==
+          'string' ||
+        !origin
+      ) {
+        return res
+          .status(400)
+          .json({
+            error:
+              'origin is required for web applications',
+          });
+      }
+
+      /*
+       * Web origins are exact allow-list entries.
+       *
+       * Example:
+       * http://localhost:4000
+       *
+       * A different scheme, hostname or port is a
+       * different origin and must be registered
+       * separately.
+       */
+      const registeredOrigin =
+        db.prepare(`
+          SELECT
+            app_id,
+            origin,
+            created_at
+          FROM registered_app_origins
+          WHERE app_id = ?
+            AND origin = ?
+        `).get(
+          registeredApp.app_id,
+          origin
+        ) as
+          | {
+              app_id:
+                string;
+
+              origin:
+                string;
+
+              created_at:
+                number;
+            }
+          | undefined;
+
+      if (!registeredOrigin) {
+        return res
+          .status(403)
+          .json({
+            error:
+              'Origin is not registered for this Keyless application',
+          });
+      }
+
+      authoritativeOrigin =
+        registeredOrigin.origin;
+    }
+
     db.prepare(`
       UPDATE app_auth_proofs
       SET status = 'expired'
@@ -1731,13 +1943,14 @@ app.post(
         computer_device_id,
         computer_public_key,
         app_id,
+        origin,
         created_at,
         expires_at,
         status,
         used_at
       )
       VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?, ?, ?,
         'pending',
         NULL
       )
@@ -1748,6 +1961,7 @@ app.post(
       trustedComputer.computer_device_id,
       trustedComputer.computer_public_key,
       registeredApp.app_id,
+      authoritativeOrigin,
       createdAt,
       expiresAt
     );
@@ -1762,6 +1976,13 @@ app.post(
     console.log(
       `Computer: ${trustedComputer.computer_name}`
     );
+
+    if (authoritativeOrigin) {
+      console.log(
+        `Origin: ${authoritativeOrigin}`
+      );
+    }
+
     console.log(
       `App Proof ID: ${appProofId}`
     );
@@ -1776,6 +1997,9 @@ app.post(
 
       appName:
         registeredApp.app_name,
+
+      origin:
+        authoritativeOrigin,
 
       computerDeviceId:
         trustedComputer.computer_device_id,
@@ -2007,13 +2231,14 @@ app.post(
             computer_public_key,
             app_id,
             app_name,
+            origin,
             created_at,
             expires_at,
             status,
             used_at
           )
           VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             'pending',
             NULL
           )
@@ -2025,6 +2250,7 @@ app.post(
           appProof.computer_public_key,
           registeredApp.app_id,
           registeredApp.app_name,
+          appProof.origin,
           createdAt,
           expiresAt
         );
@@ -2056,6 +2282,13 @@ app.post(
     console.log(
       `Computer: ${trustedComputer.computer_name}`
     );
+
+    if (appProof.origin) {
+      console.log(
+        `Origin: ${appProof.origin}`
+      );
+    }
+
     console.log(
       `App Proof ID: ${appProof.app_proof_id}`
     );
@@ -2082,6 +2315,9 @@ app.post(
 
       appName:
         registeredApp.app_name,
+
+      origin:
+        appProof.origin,
 
       createdAt,
       expiresAt,
@@ -2456,13 +2692,14 @@ app.post(
             computer_device_id,
             app_id,
             app_name,
+            origin,
             created_at,
             expires_at,
             status,
             approved_at
           )
           VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?,
             'pending',
             NULL
           )
@@ -2473,6 +2710,7 @@ app.post(
           proof.computer_device_id,
           proof.app_id,
           proof.app_name,
+          proof.origin,
           createdAt,
           expiresAt
         );
@@ -2558,6 +2796,9 @@ app.post(
 
       appName:
         proof.app_name,
+
+      origin:
+        proof.origin,
 
       createdAt,
       expiresAt,
@@ -2807,6 +3048,9 @@ app.post(
       appName:
         session.app_name,
 
+      origin:
+        session.origin,
+
       approvedAt,
     });
   }
@@ -3055,6 +3299,9 @@ app.post(
 
       appName:
         session.app_name,
+
+      origin:
+        session.origin,
     });
   }
 );
@@ -3078,6 +3325,7 @@ app.get(
           computer_device_id,
           app_id,
           app_name,
+          origin,
           created_at,
           expires_at,
           status,
@@ -3146,6 +3394,9 @@ app.get(
 
             appName:
               updated.app_name,
+
+            origin:
+              updated.origin,
 
             createdAt:
               updated.created_at,
@@ -3249,6 +3500,9 @@ app.get(
 
       appName:
         session.app_name,
+
+      origin:
+        session.origin,
 
       createdAt:
         session.created_at,

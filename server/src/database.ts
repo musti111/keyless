@@ -301,6 +301,161 @@ if (!existingDemoApp) {
   }
 }
 
+
+// ==================================================
+// BUILT-IN WEB DEVELOPMENT APPLICATION
+// ==================================================
+
+const WEB_DEMO_APP_ID =
+  'web-demo';
+
+const WEB_DEMO_APP_NAME =
+  'Web Demo';
+
+const WEB_DEMO_APP_TYPE =
+  'web';
+
+const WEB_DEMO_ORIGIN =
+  'http://localhost:4000';
+
+/*
+ * PUBLIC key only.
+ *
+ * The matching private key remains inside:
+ *
+ * web-demo/.keyless/web-demo-private.pem
+ *
+ * It must never be copied into the Keyless database
+ * or exposed to browser JavaScript.
+ */
+const WEB_DEMO_PUBLIC_KEY =
+  `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAjSaEU0KIizSD2/hfFmpoC0Slpu6RFIUlYIKWj90SjkI=
+-----END PUBLIC KEY-----
+`;
+
+const existingWebDemo =
+  db.prepare(`
+    SELECT
+      app_id,
+      app_name,
+      app_type,
+      app_public_key,
+      created_at,
+      disabled_at
+    FROM registered_apps
+    WHERE app_id = ?
+  `).get(
+    WEB_DEMO_APP_ID
+  ) as
+    | RegisteredAppRow
+    | undefined;
+
+if (!existingWebDemo) {
+  db.prepare(`
+    INSERT INTO registered_apps (
+      app_id,
+      app_name,
+      app_type,
+      app_public_key,
+      created_at,
+      disabled_at
+    )
+    VALUES (
+      ?, ?, ?, ?, ?, NULL
+    )
+  `).run(
+    WEB_DEMO_APP_ID,
+    WEB_DEMO_APP_NAME,
+    WEB_DEMO_APP_TYPE,
+    WEB_DEMO_PUBLIC_KEY,
+    Date.now()
+  );
+
+  console.log(
+    'Registered Keyless web application: Web Demo'
+  );
+
+  console.log(
+    '✓ Web Demo public key registered'
+  );
+} else {
+  /*
+   * Never silently replace the website backend's
+   * cryptographic identity.
+   */
+  if (
+    existingWebDemo.app_public_key &&
+    existingWebDemo.app_public_key.trim() !==
+      WEB_DEMO_PUBLIC_KEY.trim()
+  ) {
+    throw new Error(
+      'Web Demo public key mismatch. Refusing to silently replace the registered application identity.'
+    );
+  }
+
+  if (
+    !existingWebDemo.app_public_key
+  ) {
+    db.prepare(`
+      UPDATE registered_apps
+      SET
+        app_name = ?,
+        app_type = ?,
+        app_public_key = ?,
+        disabled_at = NULL
+      WHERE app_id = ?
+    `).run(
+      WEB_DEMO_APP_NAME,
+      WEB_DEMO_APP_TYPE,
+      WEB_DEMO_PUBLIC_KEY,
+      WEB_DEMO_APP_ID
+    );
+
+    console.log(
+      '✓ Web Demo public key registered'
+    );
+  } else {
+    db.prepare(`
+      UPDATE registered_apps
+      SET
+        app_name = ?,
+        app_type = ?,
+        disabled_at = NULL
+      WHERE app_id = ?
+    `).run(
+      WEB_DEMO_APP_NAME,
+      WEB_DEMO_APP_TYPE,
+      WEB_DEMO_APP_ID
+    );
+  }
+}
+
+/*
+ * The browser origin is public verification metadata.
+ *
+ * This row says that requests for the Web Demo may
+ * claim exactly this development origin. Enforcement
+ * is added in the next server step.
+ */
+db.prepare(`
+  INSERT INTO registered_app_origins (
+    app_id,
+    origin,
+    created_at
+  )
+  VALUES (?, ?, ?)
+  ON CONFLICT (
+    app_id,
+    origin
+  )
+  DO NOTHING
+`).run(
+  WEB_DEMO_APP_ID,
+  WEB_DEMO_ORIGIN,
+  Date.now()
+);
+
 // ==================================================
 // TRUSTED COMPUTERS
 // ==================================================
@@ -434,6 +589,8 @@ db.exec(`
 
     app_id TEXT NOT NULL,
 
+    origin TEXT,
+
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
 
@@ -513,6 +670,8 @@ db.exec(`
 
     app_id TEXT NOT NULL,
     app_name TEXT NOT NULL,
+
+    origin TEXT,
 
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
@@ -597,6 +756,8 @@ db.exec(`
     app_id TEXT NOT NULL,
     app_name TEXT NOT NULL,
 
+    origin TEXT,
+
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
 
@@ -650,6 +811,92 @@ db.exec(`
     idx_desktop_proof_app
   ON desktop_auth_proofs (
     app_id
+  );
+`);
+
+
+// ==================================================
+// ORIGIN-BINDING MIGRATIONS
+// ==================================================
+
+/*
+ * Existing development databases may already contain
+ * these tables from before web-origin binding existed.
+ *
+ * CREATE TABLE IF NOT EXISTS does not add new columns,
+ * so add nullable origin columns non-destructively.
+ *
+ * Native-app rows keep origin = NULL.
+ * Web-app rows will carry the registered browser origin.
+ */
+
+type TableInfoRow = {
+  name: string;
+};
+
+function ensureNullableTextColumn(
+  tableName: string,
+  columnName: string
+) {
+  const columns =
+    db.prepare(
+      `PRAGMA table_info(${tableName})`
+    ).all() as TableInfoRow[];
+
+  const exists =
+    columns.some(
+      (column) =>
+        column.name ===
+        columnName
+    );
+
+  if (!exists) {
+    db.exec(
+      `ALTER TABLE ${tableName} ADD COLUMN ${columnName} TEXT`
+    );
+
+    console.log(
+      `✓ Added ${tableName}.${columnName}`
+    );
+  }
+}
+
+ensureNullableTextColumn(
+  'app_auth_proofs',
+  'origin'
+);
+
+ensureNullableTextColumn(
+  'desktop_auth_proofs',
+  'origin'
+);
+
+ensureNullableTextColumn(
+  'auth_sessions',
+  'origin'
+);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_app_auth_proof_origin
+  ON app_auth_proofs (
+    origin
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_desktop_proof_origin
+  ON desktop_auth_proofs (
+    origin
+  );
+`);
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS
+    idx_auth_origin
+  ON auth_sessions (
+    origin
   );
 `);
 
