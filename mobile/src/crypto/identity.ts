@@ -1,5 +1,5 @@
-import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
+import * as Crypto from 'expo-crypto';
 
 import nacl from 'tweetnacl';
 
@@ -7,6 +7,17 @@ import {
   fromByteArray,
   toByteArray,
 } from 'base64-js';
+
+// ==================================================
+// SECURESTORE KEYS
+// ==================================================
+//
+// Keep these names unchanged.
+//
+// Your existing Keyless phone identity is already
+// stored under these keys. Changing them would make
+// the app think the existing identity is missing.
+// ==================================================
 
 const PRIVATE_KEY_NAME =
   'keyless_private_key';
@@ -17,22 +28,35 @@ const PUBLIC_KEY_NAME =
 const CREDENTIAL_ID_NAME =
   'keyless_credential_id';
 
+// ==================================================
+// TYPES
+// ==================================================
+
 export type KeylessIdentity = {
   credentialId: string;
   publicKey: string;
 };
 
-export type SignedChallenge = {
+export type SignedKeylessMessage = {
   credentialId: string;
   signature: string;
 };
 
+// ==================================================
+// PAIRING CONTEXT
+// ==================================================
+
 export type PairingSigningContext = {
   pairingId: string;
   challenge: string;
+
   computerDeviceId: string;
   computerPublicKey: string;
 };
+
+// ==================================================
+// AUTH APPROVAL CONTEXT
+// ==================================================
 
 export type AuthSigningContext = {
   authId: string;
@@ -45,101 +69,56 @@ export type AuthSigningContext = {
   appName: string;
 };
 
-function base64UrlToBytes(
-  value: string
-): Uint8Array {
-  let base64 =
-    value
-      .replace(/-/g, '+')
-      .replace(/_/g, '/');
+// ==================================================
+// AUTH DENIAL CONTEXT
+// ==================================================
 
-  const padding =
-    '='.repeat(
-      (4 - (base64.length % 4)) % 4
-    );
+export type AuthDenySigningContext = {
+  authId: string;
+  challenge: string;
 
-  base64 += padding;
+  computerDeviceId: string;
+  computerPublicKey: string;
 
-  return toByteArray(base64);
-}
+  appId: string;
+  appName: string;
+};
 
-function utf8ToBytes(
-  value: string
-): Uint8Array {
-  return new TextEncoder().encode(
-    value
-  );
-}
-
-// --------------------------------------------------
-// PAIRING SIGNING MESSAGE
-// --------------------------------------------------
-
-function createPairingMessage(
-  context: PairingSigningContext
-): string {
-  return JSON.stringify({
-    type: 'keyless-pairing-v1',
-
-    pairingId:
-      context.pairingId,
-
-    challenge:
-      context.challenge,
-
-    computerDeviceId:
-      context.computerDeviceId,
-
-    computerPublicKey:
-      context.computerPublicKey,
-  });
-}
-
-// --------------------------------------------------
-// AUTH SIGNING MESSAGE
-// --------------------------------------------------
-
-function createAuthMessage(
-  context: AuthSigningContext
-): string {
-  return JSON.stringify({
-    type: 'keyless-auth-v1',
-
-    authId:
-      context.authId,
-
-    challenge:
-      context.challenge,
-
-    computerDeviceId:
-      context.computerDeviceId,
-
-    computerPublicKey:
-      context.computerPublicKey,
-
-    appId:
-      context.appId,
-
-    appName:
-      context.appName,
-  });
-}
-
-// --------------------------------------------------
-// CREATE IDENTITY
-// --------------------------------------------------
+// ==================================================
+// CREATE KEYLESS IDENTITY
+// ==================================================
 
 export async function createKeylessIdentity():
   Promise<KeylessIdentity> {
-  const seed =
-    await Crypto.getRandomBytesAsync(
-      32
-    );
+  /*
+   * Never silently replace an existing identity.
+   *
+   * If the phone already contains a Keyless
+   * credential, return the existing public identity.
+   */
+
+  const existingIdentity =
+    await hasKeylessIdentity();
+
+  if (existingIdentity) {
+    return getKeylessIdentity();
+  }
+
+  /*
+   * Ed25519 signing keypair.
+   *
+   * publicKey:
+   * Safe to share with the Keyless backend.
+   *
+   * secretKey:
+   * Must remain on the phone.
+   */
 
   const keyPair =
-    nacl.sign.keyPair.fromSeed(
-      seed
-    );
+    nacl.sign.keyPair();
+
+  const credentialId =
+    Crypto.randomUUID();
 
   const publicKey =
     fromByteArray(
@@ -151,8 +130,11 @@ export async function createKeylessIdentity():
       keyPair.secretKey
     );
 
-  const credentialId =
-    Crypto.randomUUID();
+  /*
+   * Store private credential locally.
+   *
+   * The private key is NOT sent to the backend.
+   */
 
   await SecureStore.setItemAsync(
     PRIVATE_KEY_NAME,
@@ -175,33 +157,63 @@ export async function createKeylessIdentity():
   };
 }
 
-// --------------------------------------------------
-// LOAD EXISTING IDENTITY
-// --------------------------------------------------
+// ==================================================
+// CHECK FOR EXISTING IDENTITY
+// ==================================================
+
+export async function hasKeylessIdentity():
+  Promise<boolean> {
+  const [
+    privateKey,
+    publicKey,
+    credentialId,
+  ] = await Promise.all([
+    SecureStore.getItemAsync(
+      PRIVATE_KEY_NAME
+    ),
+
+    SecureStore.getItemAsync(
+      PUBLIC_KEY_NAME
+    ),
+
+    SecureStore.getItemAsync(
+      CREDENTIAL_ID_NAME
+    ),
+  ]);
+
+  return Boolean(
+    privateKey &&
+    publicKey &&
+    credentialId
+  );
+}
+
+// ==================================================
+// GET EXISTING IDENTITY
+// ==================================================
 
 export async function getKeylessIdentity():
-  Promise<KeylessIdentity | null> {
-  const credentialId =
-    await SecureStore.getItemAsync(
-      CREDENTIAL_ID_NAME
-    );
-
-  const publicKey =
-    await SecureStore.getItemAsync(
+  Promise<KeylessIdentity> {
+  const [
+    publicKey,
+    credentialId,
+  ] = await Promise.all([
+    SecureStore.getItemAsync(
       PUBLIC_KEY_NAME
-    );
+    ),
 
-  const privateKey =
-    await SecureStore.getItemAsync(
-      PRIVATE_KEY_NAME
-    );
+    SecureStore.getItemAsync(
+      CREDENTIAL_ID_NAME
+    ),
+  ]);
 
   if (
-    !credentialId ||
     !publicKey ||
-    !privateKey
+    !credentialId
   ) {
-    return null;
+    throw new Error(
+      'Keyless identity does not exist on this device.'
+    );
   }
 
   return {
@@ -210,180 +222,267 @@ export async function getKeylessIdentity():
   };
 }
 
-// --------------------------------------------------
-// CHECK IDENTITY
-// --------------------------------------------------
+// ==================================================
+// LOAD PRIVATE SIGNING MATERIAL
+// ==================================================
 
-export async function hasKeylessIdentity():
-  Promise<boolean> {
-  const identity =
-    await getKeylessIdentity();
+async function getSigningMaterial():
+  Promise<{
+    credentialId: string;
+    privateKey: Uint8Array;
+  }> {
+  const [
+    privateKeyBase64,
+    credentialId,
+  ] = await Promise.all([
+    SecureStore.getItemAsync(
+      PRIVATE_KEY_NAME
+    ),
 
-  return identity !== null;
+    SecureStore.getItemAsync(
+      CREDENTIAL_ID_NAME
+    ),
+  ]);
+
+  if (
+    !privateKeyBase64 ||
+    !credentialId
+  ) {
+    throw new Error(
+      'Keyless private credential is missing from this device.'
+    );
+  }
+
+  const privateKey =
+    toByteArray(
+      privateKeyBase64
+    );
+
+  if (
+    privateKey.length !==
+    nacl.sign.secretKeyLength
+  ) {
+    throw new Error(
+      'Stored Keyless private credential is invalid.'
+    );
+  }
+
+  return {
+    credentialId,
+    privateKey,
+  };
 }
 
-// --------------------------------------------------
-// OLD CHALLENGE-ONLY PAIRING SIGNING
-// --------------------------------------------------
+// ==================================================
+// SIGN UTF-8 MESSAGE
+// ==================================================
+
+async function signMessage(
+  message: string
+): Promise<SignedKeylessMessage> {
+  const {
+    credentialId,
+    privateKey,
+  } =
+    await getSigningMaterial();
+
+  const encoder =
+    new TextEncoder();
+
+  const messageBytes =
+    encoder.encode(
+      message
+    );
+
+  const signature =
+    nacl.sign.detached(
+      messageBytes,
+      privateKey
+    );
+
+  return {
+    credentialId,
+
+    signature:
+      fromByteArray(
+        signature
+      ),
+  };
+}
+
+// ==================================================
+// LEGACY RAW PAIRING CHALLENGE SIGNING
+// ==================================================
+//
+// Kept for compatibility with older code.
+//
+// New pairing code should use signPairingContext()
+// because it binds the signature to the entire
+// pairing request rather than only the challenge.
+// ==================================================
 
 export async function signPairingChallenge(
   challenge: string
-): Promise<SignedChallenge> {
-  const privateKey =
-    await SecureStore.getItemAsync(
-      PRIVATE_KEY_NAME
-    );
-
-  const credentialId =
-    await SecureStore.getItemAsync(
-      CREDENTIAL_ID_NAME
-    );
-
-  if (
-    !privateKey ||
-    !credentialId
-  ) {
+): Promise<SignedKeylessMessage> {
+  if (!challenge) {
     throw new Error(
-      'Keyless identity not found on this device.'
+      'Pairing challenge is required.'
     );
   }
 
-  const privateKeyBytes =
-    toByteArray(
-      privateKey
-    );
-
-  const challengeBytes =
-    base64UrlToBytes(
-      challenge
-    );
-
-  const signature =
-    nacl.sign.detached(
-      challengeBytes,
-      privateKeyBytes
-    );
-
-  return {
-    credentialId,
-
-    signature:
-      fromByteArray(
-        signature
-      ),
-  };
+  return signMessage(
+    challenge
+  );
 }
 
-// --------------------------------------------------
-// CONTEXT-BOUND PAIRING SIGNING
-// --------------------------------------------------
+// ==================================================
+// SIGN PAIRING CONTEXT
+// ==================================================
 
 export async function signPairingContext(
   context: PairingSigningContext
-): Promise<SignedChallenge> {
-  const privateKey =
-    await SecureStore.getItemAsync(
-      PRIVATE_KEY_NAME
-    );
+): Promise<SignedKeylessMessage> {
+  const message =
+    JSON.stringify({
+      type:
+        'keyless-pairing-v1',
 
-  const credentialId =
-    await SecureStore.getItemAsync(
-      CREDENTIAL_ID_NAME
-    );
+      pairingId:
+        context.pairingId,
 
-  if (
-    !privateKey ||
-    !credentialId
-  ) {
-    throw new Error(
-      'Keyless identity not found on this device.'
-    );
-  }
+      challenge:
+        context.challenge,
 
-  const privateKeyBytes =
-    toByteArray(
-      privateKey
-    );
+      computerDeviceId:
+        context.computerDeviceId,
 
-  const pairingMessage =
-    createPairingMessage(
-      context
-    );
+      computerPublicKey:
+        context.computerPublicKey,
+    });
 
-  const messageBytes =
-    utf8ToBytes(
-      pairingMessage
-    );
-
-  const signature =
-    nacl.sign.detached(
-      messageBytes,
-      privateKeyBytes
-    );
-
-  return {
-    credentialId,
-
-    signature:
-      fromByteArray(
-        signature
-      ),
-  };
+  return signMessage(
+    message
+  );
 }
 
-// --------------------------------------------------
-// CONTEXT-BOUND AUTHENTICATION SIGNING
-// --------------------------------------------------
+// ==================================================
+// SIGN AUTH APPROVAL CONTEXT
+// ==================================================
+//
+// This is what the phone signs when the user
+// approves a DemoApp authentication request.
+//
+// The signature is bound to:
+//
+//   auth session
+//   challenge
+//   computer
+//   paired desktop public key
+//   application
+//
+// The backend reconstructs this exact JSON message
+// before verifying the Ed25519 signature.
+// ==================================================
 
 export async function signAuthContext(
   context: AuthSigningContext
-): Promise<SignedChallenge> {
-  const privateKey =
-    await SecureStore.getItemAsync(
-      PRIVATE_KEY_NAME
-    );
+): Promise<SignedKeylessMessage> {
+  const message =
+    JSON.stringify({
+      type:
+        'keyless-auth-v1',
 
-  const credentialId =
-    await SecureStore.getItemAsync(
-      CREDENTIAL_ID_NAME
-    );
+      authId:
+        context.authId,
 
-  if (
-    !privateKey ||
-    !credentialId
-  ) {
-    throw new Error(
-      'Keyless identity not found on this device.'
-    );
-  }
+      challenge:
+        context.challenge,
 
-  const privateKeyBytes =
-    toByteArray(
-      privateKey
-    );
+      computerDeviceId:
+        context.computerDeviceId,
 
-  const authMessage =
-    createAuthMessage(
-      context
-    );
+      computerPublicKey:
+        context.computerPublicKey,
 
-  const messageBytes =
-    utf8ToBytes(
-      authMessage
-    );
+      appId:
+        context.appId,
 
-  const signature =
-    nacl.sign.detached(
-      messageBytes,
-      privateKeyBytes
-    );
+      appName:
+        context.appName,
+    });
 
-  return {
-    credentialId,
+  return signMessage(
+    message
+  );
+}
 
-    signature:
-      fromByteArray(
-        signature
-      ),
-  };
+// ==================================================
+// SIGN AUTH DENIAL CONTEXT
+// ==================================================
+//
+// A denial is also cryptographically authenticated.
+//
+// This means someone who steals:
+//
+//   authId
+//   credentialId
+//   device ID
+//   public keys
+//   database contents
+//
+// still cannot create a valid denial on behalf
+// of the phone.
+//
+// The attacker would need the phone's PRIVATE key.
+//
+// Notice that this message is deliberately different
+// from an approval message:
+//
+//   keyless-auth-v1
+//
+// versus:
+//
+//   keyless-auth-deny-v1
+//
+// and it explicitly contains:
+//
+//   action: 'deny'
+//
+// Therefore an approval signature cannot simply be
+// reused as a denial signature.
+// ==================================================
+
+export async function signAuthDenyContext(
+  context: AuthDenySigningContext
+): Promise<SignedKeylessMessage> {
+  const message =
+    JSON.stringify({
+      type:
+        'keyless-auth-deny-v1',
+
+      authId:
+        context.authId,
+
+      challenge:
+        context.challenge,
+
+      computerDeviceId:
+        context.computerDeviceId,
+
+      computerPublicKey:
+        context.computerPublicKey,
+
+      appId:
+        context.appId,
+
+      appName:
+        context.appName,
+
+      action:
+        'deny',
+    });
+
+  return signMessage(
+    message
+  );
 }

@@ -19,12 +19,14 @@ import {
   getKeylessIdentity,
   hasKeylessIdentity,
   signAuthContext,
+  signAuthDenyContext,
   signPairingContext,
 } from './src/crypto/identity';
 
 import {
   approveAuthRequest,
   approvePairing,
+  denyAuthRequest,
   AuthSession,
   getAuthSession,
   getPairingSession,
@@ -516,21 +518,157 @@ export default function App() {
   }
 
   // ==================================================
-  // DENY SIGN-IN
+  // DENY SIGN-IN REQUEST
   // ==================================================
 
-  function handleTemporaryDeny() {
-    /*
-     * We have not created the real
-     * /deny backend endpoint yet.
-     *
-     * Do not pretend the request has
-     * actually been denied.
-     */
-    Alert.alert(
-      'Deny not connected yet',
-      'The deny screen is ready, but the backend deny endpoint has not been added yet.'
-    );
+  async function handleDenySignIn() {
+    if (!selectedAuthRequest) {
+      return;
+    }
+
+    try {
+      setApprovingAuth(true);
+
+      /*
+       * Fetch the request again immediately before
+       * signing the denial.
+       *
+       * This prevents the phone from signing stale
+       * state if the request has already expired or
+       * changed status.
+       */
+      const currentRequest =
+        await getAuthSession(
+          selectedAuthRequest.authId
+        );
+
+      if (
+        currentRequest.status ===
+        'expired'
+      ) {
+        Alert.alert(
+          'Sign-in expired',
+          'This sign-in request has expired. Start a new request from DemoApp.'
+        );
+
+        setSelectedAuthRequest(
+          null
+        );
+
+        setScreen('home');
+
+        return;
+      }
+
+      if (
+        currentRequest.status !==
+        'pending'
+      ) {
+        Alert.alert(
+          'Sign-in unavailable',
+          `This sign-in request is already ${currentRequest.status}.`
+        );
+
+        setSelectedAuthRequest(
+          null
+        );
+
+        setScreen('home');
+
+        return;
+      }
+
+      /*
+       * The denial signature includes the public key
+       * of the trusted computer, so the backend and
+       * phone must agree on the same trusted-device
+       * context.
+       */
+      if (
+        !currentRequest.computerPublicKey
+      ) {
+        throw new Error(
+          'Trusted computer public key is missing.'
+        );
+      }
+
+      /*
+       * Sign a DENY-specific message.
+       *
+       * This message is deliberately different from
+       * the approval message, so an approval signature
+       * cannot be reused to deny a request and a denial
+       * signature cannot be reused to approve one.
+       *
+       * The phone private key never leaves this device.
+       */
+      const signed =
+        await signAuthDenyContext({
+          authId:
+            currentRequest.authId,
+
+          challenge:
+            currentRequest.challenge,
+
+          computerDeviceId:
+            currentRequest.computerDeviceId,
+
+          computerPublicKey:
+            currentRequest.computerPublicKey,
+
+          appId:
+            currentRequest.appId,
+
+          appName:
+            currentRequest.appName,
+        });
+
+      console.log(
+        'Context-bound sign-in denial signed by phone'
+      );
+
+      /*
+       * Send only the credential ID and signature.
+       *
+       * The backend reconstructs the exact deny
+       * message and verifies it using the phone's
+       * registered public key.
+       */
+      const result =
+        await denyAuthRequest(
+          currentRequest.authId,
+          signed.credentialId,
+          signed.signature
+        );
+
+      console.log(
+        'Authentication denied:',
+        result
+      );
+
+      Alert.alert(
+        'Sign-in denied',
+        `${currentRequest.appName} was denied on ${currentRequest.computerName}.`
+      );
+
+      setSelectedAuthRequest(
+        null
+      );
+
+      setScreen('home');
+    } catch (error) {
+      console.error(
+        'Authentication denial failed:',
+        error
+      );
+
+      Alert.alert(
+        'Could not deny sign-in',
+        'Keyless could not securely deny this sign-in request. The request may have expired or the backend may be unavailable.'
+      );
+    } finally {
+      setApprovingAuth(false);
+    }
   }
 
   // ==================================================
@@ -833,7 +971,7 @@ export default function App() {
           handleApproveSignIn
         }
         onDeny={
-          handleTemporaryDeny
+          handleDenySignIn
         }
         onBack={
           handleBackFromSignInRequest

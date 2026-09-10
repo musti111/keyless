@@ -315,6 +315,36 @@ function createAuthMessage(
   });
 }
 
+function createAuthDenyMessage(
+  session: AuthSessionRow,
+  computerPublicKey: string
+): string {
+  return JSON.stringify({
+    type:
+      'keyless-auth-deny-v1',
+
+    authId:
+      session.auth_id,
+
+    challenge:
+      session.challenge,
+
+    computerDeviceId:
+      session.computer_device_id,
+
+    computerPublicKey,
+
+    appId:
+      session.app_id,
+
+    appName:
+      session.app_name,
+
+    action:
+      'deny',
+  });
+}
+
 // ==================================================
 // DESKTOP PROOF HELPERS
 // ==================================================
@@ -431,6 +461,57 @@ function verifyDesktopProofSignature(
   } catch (error) {
     console.error(
       'Desktop proof verification error:',
+      error
+    );
+
+    return false;
+  }
+}
+
+// ==================================================
+// PHONE SIGNATURE HELPER
+// ==================================================
+
+function verifyPhoneSignature(
+  message: string,
+  signature: string,
+  publicKey: string
+): boolean {
+  try {
+    const signatureBytes =
+      Buffer.from(
+        signature,
+        'base64'
+      );
+
+    const publicKeyBytes =
+      Buffer.from(
+        publicKey,
+        'base64'
+      );
+
+    if (
+      signatureBytes.length !==
+        nacl.sign.signatureLength ||
+      publicKeyBytes.length !==
+        nacl.sign.publicKeyLength
+    ) {
+      return false;
+    }
+
+    return nacl.sign.detached.verify(
+      Buffer.from(
+        message,
+        'utf8'
+      ),
+
+      signatureBytes,
+
+      publicKeyBytes
+    );
+  } catch (error) {
+    console.error(
+      'Phone signature verification error:',
       error
     );
 
@@ -800,51 +881,17 @@ app.post(
         });
     }
 
-    let signatureValid =
-      false;
-
-    try {
-      const message =
-        createPairingMessage(
-          session
-        );
-
-      const signatureBytes =
-        Buffer.from(
-          signature,
-          'base64'
-        );
-
-      const publicKeyBytes =
-        Buffer.from(
-          credential.public_key,
-          'base64'
-        );
-
-      if (
-        signatureBytes.length ===
-          nacl.sign.signatureLength &&
-        publicKeyBytes.length ===
-          nacl.sign.publicKeyLength
-      ) {
-        signatureValid =
-          nacl.sign.detached.verify(
-            Buffer.from(
-              message,
-              'utf8'
-            ),
-
-            signatureBytes,
-
-            publicKeyBytes
-          );
-      }
-    } catch (error) {
-      console.error(
-        'Pairing signature verification error:',
-        error
+    const message =
+      createPairingMessage(
+        session
       );
-    }
+
+    const signatureValid =
+      verifyPhoneSignature(
+        message,
+        signature,
+        credential.public_key
+      );
 
     if (!signatureValid) {
       return res
@@ -966,12 +1013,8 @@ app.post(
 );
 
 // ==================================================
-// DESKTOP PRIVATE-KEY PROOF
+// CREATE ONE-TIME DESKTOP AUTH CHALLENGE
 // ==================================================
-
-// --------------------------------------------------
-// CREATE ONE-TIME DESKTOP CHALLENGE
-// --------------------------------------------------
 
 app.post(
   '/auth/proof/start',
@@ -1151,12 +1194,9 @@ app.post(
   }
 );
 
-// --------------------------------------------------
-// STANDALONE PROOF VERIFICATION
-// Diagnostic/test endpoint.
-// A proof verified here is consumed and cannot
-// later be used to start authentication.
-// --------------------------------------------------
+// ==================================================
+// DIAGNOSTIC DESKTOP PROOF VERIFICATION
+// ==================================================
 
 app.post(
   '/auth/proof/verify',
@@ -1355,23 +1395,6 @@ app.post(
 // START PASSWORDLESS SIGN-IN
 // ==================================================
 
-/*
- * SECURITY:
- *
- * /auth/start no longer trusts a caller merely
- * because it knows the computer's device ID and
- * public key.
- *
- * It requires:
- *
- *   proofId
- *   signature
- *
- * The signature must prove possession of the
- * desktop private key corresponding to the
- * previously paired public key.
- */
-
 app.post(
   '/auth/start',
   (req, res) => {
@@ -1503,11 +1526,6 @@ app.post(
       createdAt +
       AUTH_TTL_MS;
 
-    /*
-     * Consume the desktop proof and create
-     * the phone auth request atomically.
-     */
-
     const transaction =
       db.transaction(() => {
         const proofResult =
@@ -1592,6 +1610,7 @@ app.post(
     );
 
     console.log('');
+
     console.log(
       'Sign-in request started'
     );
@@ -1647,6 +1666,9 @@ app.post(
 
       status:
         'pending',
+
+      approvedAt:
+        null,
     });
   }
 );
@@ -1790,52 +1812,18 @@ app.post(
         });
     }
 
-    let signatureValid =
-      false;
-
-    try {
-      const authMessage =
-        createAuthMessage(
-          session,
-          trustedComputer.computer_public_key
-        );
-
-      const signatureBytes =
-        Buffer.from(
-          signature,
-          'base64'
-        );
-
-      const publicKeyBytes =
-        Buffer.from(
-          credential.public_key,
-          'base64'
-        );
-
-      if (
-        signatureBytes.length ===
-          nacl.sign.signatureLength &&
-        publicKeyBytes.length ===
-          nacl.sign.publicKeyLength
-      ) {
-        signatureValid =
-          nacl.sign.detached.verify(
-            Buffer.from(
-              authMessage,
-              'utf8'
-            ),
-
-            signatureBytes,
-
-            publicKeyBytes
-          );
-      }
-    } catch (error) {
-      console.error(
-        'Authentication signature verification error:',
-        error
+    const authMessage =
+      createAuthMessage(
+        session,
+        trustedComputer.computer_public_key
       );
-    }
+
+    const signatureValid =
+      verifyPhoneSignature(
+        authMessage,
+        signature,
+        credential.public_key
+      );
 
     if (!signatureValid) {
       return res
@@ -1922,6 +1910,253 @@ app.post(
         session.app_name,
 
       approvedAt,
+    });
+  }
+);
+
+// ==================================================
+// DENY SIGN-IN FROM PHONE
+// ==================================================
+
+app.post(
+  '/auth/:authId/deny',
+  (req, res) => {
+    const authId =
+      req.params.authId;
+
+    const {
+      credentialId,
+      signature,
+    } = req.body;
+
+    if (
+      typeof credentialId !==
+        'string' ||
+      typeof signature !==
+        'string' ||
+      !credentialId ||
+      !signature
+    ) {
+      return res
+        .status(400)
+        .json({
+          error:
+            'credentialId and signature are required',
+        });
+    }
+
+    let session =
+      getAuthSession(
+        authId
+      );
+
+    if (!session) {
+      return res
+        .status(404)
+        .json({
+          error:
+            'Authentication session not found',
+        });
+    }
+
+    session =
+      expireAuthIfNeeded(
+        session
+      );
+
+    if (
+      session.status ===
+      'expired'
+    ) {
+      return res
+        .status(410)
+        .json({
+          error:
+            'Authentication session expired',
+        });
+    }
+
+    if (
+      session.status !==
+      'pending'
+    ) {
+      return res
+        .status(409)
+        .json({
+          error:
+            `Authentication session is already ${session.status}`,
+        });
+    }
+
+    if (
+      credentialId !==
+      session.credential_id
+    ) {
+      return res
+        .status(403)
+        .json({
+          error:
+            'Credential does not match authentication session',
+        });
+    }
+
+    const credential =
+      db.prepare(`
+        SELECT
+          credential_id,
+          public_key,
+          device_name,
+          created_at
+        FROM credentials
+        WHERE credential_id = ?
+      `).get(
+        credentialId
+      ) as
+        | CredentialRow
+        | undefined;
+
+    if (!credential) {
+      return res
+        .status(404)
+        .json({
+          error:
+            'Credential not registered',
+        });
+    }
+
+    const trustedComputer =
+      db.prepare(`
+        SELECT
+          credential_id,
+          computer_device_id,
+          computer_name,
+          computer_public_key,
+          paired_at,
+          revoked_at
+        FROM trusted_computers
+        WHERE credential_id = ?
+          AND computer_device_id = ?
+          AND revoked_at IS NULL
+      `).get(
+        credentialId,
+        session.computer_device_id
+      ) as
+        | TrustedComputerRow
+        | undefined;
+
+    if (!trustedComputer) {
+      return res
+        .status(403)
+        .json({
+          error:
+            'Computer is no longer trusted',
+        });
+    }
+
+    /*
+     * Denial is also cryptographically signed.
+     *
+     * This prevents someone who only knows
+     * database identifiers such as:
+     *
+     * credentialId
+     * authId
+     * computerDeviceId
+     *
+     * from denying requests on behalf of
+     * the user's phone.
+     */
+
+    const denyMessage =
+      createAuthDenyMessage(
+        session,
+        trustedComputer.computer_public_key
+      );
+
+    const signatureValid =
+      verifyPhoneSignature(
+        denyMessage,
+        signature,
+        credential.public_key
+      );
+
+    if (!signatureValid) {
+      return res
+        .status(401)
+        .json({
+          error:
+            'Invalid denial signature',
+        });
+    }
+
+    const result =
+      db.prepare(`
+        UPDATE auth_sessions
+        SET status = 'denied'
+        WHERE auth_id = ?
+          AND status = 'pending'
+      `).run(
+        authId
+      );
+
+    if (
+      result.changes !==
+      1
+    ) {
+      return res
+        .status(409)
+        .json({
+          error:
+            'Authentication session could not be denied',
+        });
+    }
+
+    console.log('');
+    console.log(
+      '✗ Cryptographically signed sign-in denial'
+    );
+
+    console.log(
+      `App: ${session.app_name}`
+    );
+
+    console.log(
+      `Computer: ${trustedComputer.computer_name}`
+    );
+
+    console.log(
+      `Computer Device ID: ${session.computer_device_id}`
+    );
+
+    console.log(
+      `Phone Credential: ${credentialId}`
+    );
+
+    console.log(
+      `Auth ID: ${authId}`
+    );
+
+    console.log('');
+
+    return res.json({
+      status:
+        'denied',
+
+      authId,
+
+      credentialId,
+
+      computerDeviceId:
+        session.computer_device_id,
+
+      computerName:
+        trustedComputer.computer_name,
+
+      appId:
+        session.app_id,
+
+      appName:
+        session.app_name,
     });
   }
 );
