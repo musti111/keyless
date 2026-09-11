@@ -1,7 +1,11 @@
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import {
   randomBytes,
+  createPublicKey,
+  verify,
 } from 'node:crypto';
 
 import {
@@ -84,6 +88,7 @@ type DesktopProofResponse = {
 
 
 type AuthSessionResponse = {
+  approvalSignature?: string | null;
   authId: string;
   challenge: string;
 
@@ -116,6 +121,7 @@ type AuthSessionResponse = {
 
 
 type PendingWebTransaction = {
+  challenge: string;
   transactionId: string;
 
   authId: string;
@@ -197,6 +203,61 @@ async function readResponseBody(
     return await response.text();
   } catch {
     return '';
+  }
+}
+
+
+// Provision this PUBLIC-key trust file independently of the Keyless database.
+// Never auto-create, refresh, or repair pins from database/API responses.
+function loadTrustedPhoneKeys(): Map<string, ReturnType<typeof createPublicKey>> {
+  const filename = path.join(process.cwd(), '.keyless', 'trusted-phone-keys.json');
+  const document = JSON.parse(fs.readFileSync(filename, 'utf8'));
+  if (document.version !== 1 || !Array.isArray(document.credentials) || !document.credentials.length) {
+    throw new Error('A provisioned trusted-phone-keys.json file is required.');
+  }
+  const keys = new Map<string, ReturnType<typeof createPublicKey>>();
+  for (const entry of document.credentials) {
+    if (
+      typeof entry.credentialId !== 'string' || !entry.credentialId || keys.has(entry.credentialId) ||
+      typeof entry.publicKey !== 'string'
+    ) {
+      throw new Error('Invalid or duplicate trusted phone credential.');
+    }
+    const raw = Buffer.from(entry.publicKey, 'base64');
+    if (raw.length !== 32 || raw.toString('base64') !== entry.publicKey) {
+      throw new Error('Trusted phone key must be a canonical base64 Ed25519 public key.');
+    }
+    const key = createPublicKey({
+      key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw]),
+      format: 'der', type: 'spki',
+    });
+    keys.set(entry.credentialId, key);
+  }
+  return keys;
+}
+
+const trustedPhoneKeys = loadTrustedPhoneKeys();
+
+function verifyPinnedPhoneApproval(transaction: PendingWebTransaction, signature: unknown): boolean {
+  try {
+    const key = trustedPhoneKeys.get(transaction.credentialId);
+    if (!key || typeof signature !== 'string' || transaction.expiresAt <= Date.now()) return false;
+    const bytes = Buffer.from(signature, 'base64');
+    if (bytes.length !== 64 || bytes.toString('base64') !== signature) return false;
+    // Byte-for-byte compatible with the current phone's web approval message.
+    const message = JSON.stringify({
+      type: 'keyless-auth-v1',
+      authId: transaction.authId,
+      challenge: transaction.challenge,
+      computerDeviceId: transaction.computerDeviceId,
+      computerPublicKey: transaction.computerPublicKey,
+      appId: transaction.appId,
+      appName: transaction.appName,
+      origin: transaction.origin,
+    });
+    return verify(null, Buffer.from(message, 'utf8'), key, bytes);
+  } catch {
+    return false;
   }
 }
 
@@ -889,6 +950,19 @@ app.post(
         );
       }
 
+      // Unknown credentials must be enrolled out of band, never trusted from a database response.
+      if (!trustedPhoneKeys.has(authSession.credentialId)) {
+        return res.status(403).json({ error: 'Phone credential is not pinned in this Web Demo.' });
+      }
+      if (
+        typeof authSession.challenge !== 'string' || !authSession.challenge ||
+        !Number.isFinite(authSession.expiresAt) ||
+        authSession.expiresAt <= Date.now() ||
+        authSession.expiresAt > Date.now() + 2 * 60 * 1000
+      ) {
+        return res.status(400).json({ error: 'Invalid authentication challenge or expiry.' });
+      }
+
       const transactionId =
         createOpaqueToken();
 
@@ -896,6 +970,7 @@ app.post(
         transactionId,
         {
           transactionId,
+          challenge: authSession.challenge,
 
           authId:
             authSession.authId,
@@ -1221,6 +1296,8 @@ app.post(
       // ------------------------------------------------
 
       if (
+        authSession.challenge !== transaction.challenge ||
+        authSession.expiresAt !== transaction.expiresAt ||
         authSession.authId !==
           transaction.authId ||
         authSession.credentialId !==
@@ -1281,6 +1358,11 @@ app.post(
         throw new Error(
           'Keyless returned an unknown authentication status.'
         );
+      }
+
+      // A mutable database status is never sufficient to authorize a session.
+      if (!verifyPinnedPhoneApproval(transaction, authSession.approvalSignature)) {
+        return res.status(401).json({ error: 'Valid phone approval proof is required.' });
       }
 
       // ------------------------------------------------
@@ -1779,6 +1861,15 @@ app.get(
     const KEYLESS_AGENT =
       'http://127.0.0.1:4100';
 
+    const BROWSER_DB_NAME =
+      'keyless-browser-agent-v1';
+
+    const BROWSER_DB_STORE =
+      'client';
+
+    const BROWSER_DB_RECORD =
+      'active';
+
     const button =
       document.getElementById(
         'keylessButton'
@@ -1849,6 +1940,825 @@ app.get(
       );
     }
 
+    function bytesToBase64(
+      bytes
+    ) {
+      const view =
+        bytes instanceof Uint8Array
+          ? bytes
+          : new Uint8Array(
+              bytes
+            );
+
+      let binary =
+        '';
+
+      for (
+        let index = 0;
+        index < view.length;
+        index += 1
+      ) {
+        binary +=
+          String.fromCharCode(
+            view[index]
+          );
+      }
+
+      return btoa(
+        binary
+      );
+    }
+
+    function bytesToBase64Url(
+      bytes
+    ) {
+      return bytesToBase64(
+        bytes
+      )
+        .replace(
+          /\\+/g,
+          '-'
+        )
+        .replace(
+          /\\//g,
+          '_'
+        )
+        .replace(
+          /=+$/g,
+          ''
+        );
+    }
+
+    function randomBase64Url(
+      length
+    ) {
+      const bytes =
+        new Uint8Array(
+          length
+        );
+
+      crypto.getRandomValues(
+        bytes
+      );
+
+      return bytesToBase64Url(
+        bytes
+      );
+    }
+
+    function createClientId() {
+      if (
+        typeof crypto.randomUUID ===
+        'function'
+      ) {
+        return crypto.randomUUID();
+      }
+
+      return (
+        'browser-' +
+        randomBase64Url(
+          24
+        )
+      );
+    }
+
+    async function sha256Base64Url(
+      value
+    ) {
+      const digest =
+        await crypto.subtle.digest(
+          'SHA-256',
+          new TextEncoder().encode(
+            value
+          )
+        );
+
+      return bytesToBase64Url(
+        digest
+      );
+    }
+
+    async function signBrowserMessage(
+      privateKey,
+      message
+    ) {
+      const signature =
+        await crypto.subtle.sign(
+          {
+            name:
+              'ECDSA',
+
+            hash:
+              'SHA-256',
+          },
+
+          privateKey,
+
+          new TextEncoder().encode(
+            message
+          )
+        );
+
+      return bytesToBase64(
+        signature
+      );
+    }
+
+    // ================================================
+    // BROWSER PRIVATE-KEY STORAGE
+    // ================================================
+    //
+    // IndexedDB can store CryptoKey objects directly.
+    // We persist only the NON-EXPORTABLE private key.
+    // ================================================
+
+    function openBrowserDb() {
+      return new Promise(
+        (
+          resolve,
+          reject
+        ) => {
+          const request =
+            indexedDB.open(
+              BROWSER_DB_NAME,
+              1
+            );
+
+          request.onupgradeneeded =
+            () => {
+              const db =
+                request.result;
+
+              if (
+                !db.objectStoreNames.contains(
+                  BROWSER_DB_STORE
+                )
+              ) {
+                db.createObjectStore(
+                  BROWSER_DB_STORE
+                );
+              }
+            };
+
+          request.onsuccess =
+            () => {
+              resolve(
+                request.result
+              );
+            };
+
+          request.onerror =
+            () => {
+              reject(
+                request.error ||
+                  new Error(
+                    'Could not open browser key storage.'
+                  )
+              );
+            };
+        }
+      );
+    }
+
+    async function getStoredBrowserClient() {
+      const db =
+        await openBrowserDb();
+
+      try {
+        return await new Promise(
+          (
+            resolve,
+            reject
+          ) => {
+            const transaction =
+              db.transaction(
+                BROWSER_DB_STORE,
+                'readonly'
+              );
+
+            const store =
+              transaction.objectStore(
+                BROWSER_DB_STORE
+              );
+
+            const request =
+              store.get(
+                BROWSER_DB_RECORD
+              );
+
+            request.onsuccess =
+              () => {
+                resolve(
+                  request.result ||
+                    null
+                );
+              };
+
+            request.onerror =
+              () => {
+                reject(
+                  request.error ||
+                    new Error(
+                      'Could not read browser key storage.'
+                    )
+                );
+              };
+          }
+        );
+      } finally {
+        db.close();
+      }
+    }
+
+    async function saveBrowserClient(
+      client
+    ) {
+      const db =
+        await openBrowserDb();
+
+      try {
+        await new Promise(
+          (
+            resolve,
+            reject
+          ) => {
+            const transaction =
+              db.transaction(
+                BROWSER_DB_STORE,
+                'readwrite'
+              );
+
+            const store =
+              transaction.objectStore(
+                BROWSER_DB_STORE
+              );
+
+            store.put(
+              client,
+              BROWSER_DB_RECORD
+            );
+
+            transaction.oncomplete =
+              () => {
+                resolve();
+              };
+
+            transaction.onerror =
+              () => {
+                reject(
+                  transaction.error ||
+                    new Error(
+                      'Could not save browser key storage.'
+                    )
+                );
+              };
+
+            transaction.onabort =
+              () => {
+                reject(
+                  transaction.error ||
+                    new Error(
+                      'Browser key storage was aborted.'
+                    )
+                );
+              };
+          }
+        );
+      } finally {
+        db.close();
+      }
+    }
+
+    // ================================================
+    // CREATE NON-EXPORTABLE BROWSER PRIVATE KEY
+    // ================================================
+    //
+    // Generate the private key as non-exportable from the start.
+    // WebCrypto still allows exporting the public key for registration.
+    // Persist only the non-exportable private CryptoKey in IndexedDB.
+    // ================================================
+
+    async function createBrowserKeyMaterial() {
+      const generated =
+        await crypto.subtle.generateKey(
+          {
+            name:
+              'ECDSA',
+
+            namedCurve:
+              'P-256',
+          },
+
+          false,
+
+          [
+            'sign',
+            'verify',
+          ]
+        );
+
+      const exportedPublic =
+        await crypto.subtle.exportKey(
+          'jwk',
+          generated.publicKey
+        );
+
+      const publicKeyJwk = {
+        kty:
+          'EC',
+
+        crv:
+          'P-256',
+
+        x:
+          exportedPublic.x,
+
+        y:
+          exportedPublic.y,
+      };
+
+      if (
+        !publicKeyJwk.x ||
+        !publicKeyJwk.y
+      ) {
+        throw new Error(
+          'Browser could not create a valid public authentication key.'
+        );
+      }
+
+      return {
+        privateKey:
+          generated.privateKey,
+
+        publicKeyJwk,
+      };
+    }
+
+    // ================================================
+    // BROWSER REGISTRATION CANONICAL MESSAGE
+    // ================================================
+
+    function createBrowserRegistrationMessage(
+      input
+    ) {
+      return JSON.stringify({
+        type:
+          'keyless-browser-agent-register-v1',
+
+        clientId:
+          input.clientId,
+
+        origin:
+          '${WEB_APP_ORIGIN}',
+
+        publicKeyJwk: {
+          kty:
+            input.publicKeyJwk.kty,
+
+          crv:
+            input.publicKeyJwk.crv,
+
+          x:
+            input.publicKeyJwk.x,
+
+          y:
+            input.publicKeyJwk.y,
+        },
+
+        bootstrapCode:
+          input.bootstrapCode,
+
+        registrationNonce:
+          input.registrationNonce,
+      });
+    }
+
+    async function registerBrowserClient(
+      bootstrapCode
+    ) {
+      setStatus(
+        'Creating a browser authentication key...'
+      );
+
+      const keyMaterial =
+        await createBrowserKeyMaterial();
+
+      const clientId =
+        createClientId();
+
+      const registrationNonce =
+        randomBase64Url(
+          24
+        );
+
+      const message =
+        createBrowserRegistrationMessage({
+          clientId,
+
+          publicKeyJwk:
+            keyMaterial.publicKeyJwk,
+
+          bootstrapCode,
+
+          registrationNonce,
+        });
+
+      const signature =
+        await signBrowserMessage(
+          keyMaterial.privateKey,
+          message
+        );
+
+      const response =
+        await fetch(
+          KEYLESS_AGENT +
+            '/browser/register',
+          {
+            method:
+              'POST',
+
+            headers: {
+              'Content-Type':
+                'application/json',
+            },
+
+            body:
+              JSON.stringify({
+                clientId,
+
+                publicKeyJwk:
+                  keyMaterial.publicKeyJwk,
+
+                bootstrapCode,
+
+                registrationNonce,
+
+                signature,
+              }),
+          }
+        );
+
+      const body =
+        await readJson(
+          response
+        );
+
+      if (
+        !response.ok
+      ) {
+        throw new Error(
+          body.error ||
+            'Keyless Desktop Agent rejected browser registration.'
+        );
+      }
+
+      if (
+        body.clientId !==
+          clientId ||
+        body.origin !==
+          '${WEB_APP_ORIGIN}'
+      ) {
+        throw new Error(
+          'Keyless Desktop Agent returned unexpected browser registration context.'
+        );
+      }
+
+      const client = {
+        version:
+          1,
+
+        clientId,
+
+        origin:
+          '${WEB_APP_ORIGIN}',
+
+        publicKeyJwk:
+          keyMaterial.publicKeyJwk,
+
+        privateKey:
+          keyMaterial.privateKey,
+
+        registeredAt:
+          body.registeredAt ||
+          Date.now(),
+      };
+
+      await saveBrowserClient(
+        client
+      );
+
+      return client;
+    }
+
+    // ================================================
+    // ENSURE THIS BROWSER IS THE REGISTERED CLIENT
+    // ================================================
+
+    async function ensureBrowserClient() {
+      if (
+        !window.isSecureContext ||
+        !window.crypto ||
+        !window.crypto.subtle ||
+        !window.indexedDB
+      ) {
+        throw new Error(
+          'This browser does not provide the secure WebCrypto/IndexedDB features Keyless needs.'
+        );
+      }
+
+      const response =
+        await fetch(
+          KEYLESS_AGENT +
+            '/browser/status',
+          {
+            method:
+              'GET',
+
+            cache:
+              'no-store',
+          }
+        );
+
+      const agentStatus =
+        await readJson(
+          response
+        );
+
+      if (
+        !response.ok
+      ) {
+        throw new Error(
+          agentStatus.error ||
+            'Could not read Keyless browser-client status.'
+        );
+      }
+
+      const stored =
+        await getStoredBrowserClient();
+
+      if (
+        agentStatus.registered
+      ) {
+        if (
+          !stored ||
+          stored.version !==
+            1 ||
+          !stored.clientId ||
+          !stored.privateKey
+        ) {
+          throw new Error(
+            'This desktop agent is bound to a browser key that is not available in this browser. Remove the desktop agent browser registration before pairing a new browser.'
+          );
+        }
+
+        if (
+          stored.clientId !==
+            agentStatus.clientId ||
+          stored.origin !==
+            agentStatus.origin
+        ) {
+          throw new Error(
+            'The browser key does not match the browser client registered with this desktop agent.'
+          );
+        }
+
+        return stored;
+      }
+
+      if (
+        Date.now() >=
+        agentStatus.bootstrapExpiresAt
+      ) {
+        throw new Error(
+          'Browser setup code expired. Restart the desktop agent to create a new code, then try Sign in with Keyless again.'
+        );
+      }
+
+      const bootstrapCode =
+        window.prompt(
+          'First-time Keyless browser setup.\\n\\nEnter the 8-digit ONE-TIME BROWSER SETUP CODE shown in the desktop-agent terminal:'
+        );
+
+      if (
+        bootstrapCode ===
+          null
+      ) {
+        throw new Error(
+          'Browser setup was cancelled.'
+        );
+      }
+
+      const cleanCode =
+        bootstrapCode.trim();
+
+      if (
+        !/^\\d{8}$/.test(
+          cleanCode
+        )
+      ) {
+        throw new Error(
+          'The browser setup code must contain exactly 8 digits.'
+        );
+      }
+
+      return registerBrowserClient(
+        cleanCode
+      );
+    }
+
+    // ================================================
+    // BROWSER-AUTHENTICATED DESKTOP SIGNING REQUEST
+    // ================================================
+
+    function createCanonicalDesktopProofBody(
+      proof
+    ) {
+      return JSON.stringify({
+        proofId:
+          proof.proofId,
+
+        challenge:
+          proof.challenge,
+
+        computerDeviceId:
+          proof.computerDeviceId,
+
+        computerPublicKey:
+          proof.computerPublicKey,
+
+        appId:
+          proof.appId,
+
+        appName:
+          proof.appName,
+
+        origin:
+          proof.origin,
+
+        expiresAt:
+          proof.expiresAt,
+      });
+    }
+
+    function createBrowserAgentRequestMessage(
+      browserChallenge,
+      bodySha256
+    ) {
+      return JSON.stringify({
+        type:
+          'keyless-browser-agent-request-v1',
+
+        challengeId:
+          browserChallenge.challengeId,
+
+        nonce:
+          browserChallenge.nonce,
+
+        clientId:
+          browserChallenge.clientId,
+
+        origin:
+          browserChallenge.origin,
+
+        method:
+          'POST',
+
+        path:
+          '/sign-desktop-proof',
+
+        bodySha256,
+      });
+    }
+
+    async function getBrowserChallenge(
+      client
+    ) {
+      const response =
+        await fetch(
+          KEYLESS_AGENT +
+            '/browser/challenge',
+          {
+            method:
+              'POST',
+
+            headers: {
+              'Content-Type':
+                'application/json',
+            },
+
+            body:
+              JSON.stringify({
+                clientId:
+                  client.clientId,
+              }),
+          }
+        );
+
+      const challenge =
+        await readJson(
+          response
+        );
+
+      if (
+        !response.ok
+      ) {
+        throw new Error(
+          challenge.error ||
+            'Keyless Desktop Agent could not create a browser challenge.'
+        );
+      }
+
+      if (
+        challenge.clientId !==
+          client.clientId ||
+        challenge.origin !==
+          '${WEB_APP_ORIGIN}' ||
+        !challenge.challengeId ||
+        !challenge.nonce
+      ) {
+        throw new Error(
+          'Keyless Desktop Agent returned unexpected browser challenge context.'
+        );
+      }
+
+      return challenge;
+    }
+
+    async function signDesktopProofThroughAgent(
+      client,
+      desktopProof
+    ) {
+      const browserChallenge =
+        await getBrowserChallenge(
+          client
+        );
+
+      const canonicalBody =
+        createCanonicalDesktopProofBody(
+          desktopProof
+        );
+
+      const bodySha256 =
+        await sha256Base64Url(
+          canonicalBody
+        );
+
+      const browserMessage =
+        createBrowserAgentRequestMessage(
+          browserChallenge,
+          bodySha256
+        );
+
+      const browserSignature =
+        await signBrowserMessage(
+          client.privateKey,
+          browserMessage
+        );
+
+      const response =
+        await fetch(
+          KEYLESS_AGENT +
+            '/sign-desktop-proof',
+          {
+            method:
+              'POST',
+
+            headers: {
+              'Content-Type':
+                'application/json',
+
+              'X-Keyless-Client-Id':
+                client.clientId,
+
+              'X-Keyless-Challenge-Id':
+                browserChallenge.challengeId,
+
+              'X-Keyless-Browser-Signature':
+                browserSignature,
+            },
+
+            body:
+              canonicalBody,
+          }
+        );
+
+      const signed =
+        await readJson(
+          response
+        );
+
+      if (
+        !response.ok
+      ) {
+        throw new Error(
+          signed.error ||
+            'Keyless Desktop Agent could not sign the desktop proof.'
+        );
+      }
+
+      return signed;
+    }
+
     async function startKeyless() {
       button.disabled =
         true;
@@ -1901,12 +2811,23 @@ app.get(
           );
         }
 
+        // ----------------------------------------------
+        // 2. AUTHENTICATE THIS BROWSER TO THE AGENT
+        // ----------------------------------------------
+
         setStatus(
-          '✓ Keyless found\\nVerifying Web Demo...'
+          '✓ Keyless found\\nAuthenticating this browser...'
+        );
+
+        const browserClient =
+          await ensureBrowserClient();
+
+        setStatus(
+          '✓ Browser authenticated\\nVerifying Web Demo...'
         );
 
         // ----------------------------------------------
-        // 2. WEB BACKEND PROVES WEB DEMO IDENTITY
+        // 3. WEB BACKEND PROVES WEB DEMO IDENTITY
         // ----------------------------------------------
 
         const startResponse =
@@ -1947,7 +2868,7 @@ app.get(
         }
 
         // ----------------------------------------------
-        // 3. VERIFY RETURNED PUBLIC PC CONTEXT
+        // 4. VERIFY RETURNED PUBLIC PC CONTEXT
         // ----------------------------------------------
 
         if (
@@ -1986,64 +2907,39 @@ app.get(
         );
 
         // ----------------------------------------------
-        // 4. LOCAL DESKTOP AGENT SIGNS ONE-TIME PROOF
+        // 5. BROWSER PROVES ITS PRIVATE KEY TO AGENT,
+        //    THEN AGENT SIGNS THE ONE-TIME PC PROOF
         // ----------------------------------------------
 
-        const signatureResponse =
-          await fetch(
-            KEYLESS_AGENT +
-              '/sign-desktop-proof',
+        const signed =
+          await signDesktopProofThroughAgent(
+            browserClient,
             {
-              method:
-                'POST',
+              proofId:
+                desktopProof.proofId,
 
-              headers: {
-                'Content-Type':
-                  'application/json',
-              },
+              challenge:
+                desktopProof.challenge,
 
-              body:
-                JSON.stringify({
-                  proofId:
-                    desktopProof.proofId,
+              computerDeviceId:
+                desktopProof.computerDeviceId,
 
-                  challenge:
-                    desktopProof.challenge,
+              computerPublicKey:
+                desktopProof.computerPublicKey,
 
-                  computerDeviceId:
-                    desktopProof.computerDeviceId,
+              appId:
+                desktopProof.appId,
 
-                  computerPublicKey:
-                    desktopProof.computerPublicKey,
+              appName:
+                desktopProof.appName,
 
-                  appId:
-                    desktopProof.appId,
+              origin:
+                desktopProof.origin,
 
-                  appName:
-                    desktopProof.appName,
-
-                  origin:
-                    desktopProof.origin,
-
-                  expiresAt:
-                    desktopProof.expiresAt,
-                }),
+              expiresAt:
+                desktopProof.expiresAt,
             }
           );
-
-        const signed =
-          await readJson(
-            signatureResponse
-          );
-
-        if (
-          !signatureResponse.ok
-        ) {
-          throw new Error(
-            signed.error ||
-              'Keyless Desktop Agent could not sign the desktop proof.'
-          );
-        }
 
         if (
           signed.proofId !==
@@ -2056,11 +2952,11 @@ app.get(
         }
 
         // ----------------------------------------------
-        // 5. SEND DESKTOP SIGNATURE TO KEYLESS
+        // 6. SEND DESKTOP SIGNATURE TO KEYLESS
         // ----------------------------------------------
 
         setStatus(
-          '✓ Web Demo verified\\n✓ ' +
+          '✓ Browser authenticated\\n✓ Web Demo verified\\n✓ ' +
             identity.computerName +
             ' proved its private key\\nCreating phone request...'
         );
@@ -2118,7 +3014,7 @@ app.get(
         }
 
         // ----------------------------------------------
-        // 6. WAIT FOR PHONE APPROVAL
+        // 7. WAIT FOR PHONE APPROVAL
         // ----------------------------------------------
 
         if (
@@ -2130,7 +3026,7 @@ app.get(
         }
 
         setStatus(
-          '✓ Web Demo verified\\n✓ ' +
+          '✓ Browser authenticated\\n✓ Web Demo verified\\n✓ ' +
             identity.computerName +
             ' verified\\n\\nCheck your phone to approve\\n' +
             phoneRequest.origin,
@@ -2228,7 +3124,7 @@ app.get(
         }
 
         // ----------------------------------------------
-        // 7. VERIFY WEB DEMO SESSION COOKIE EXISTS
+        // 8. VERIFY WEB DEMO SESSION COOKIE EXISTS
         // ----------------------------------------------
 
         const sessionResponse =
@@ -2271,7 +3167,7 @@ app.get(
         }
 
         // ----------------------------------------------
-        // 8. PASSWORDLESS WEB SIGN-IN COMPLETE
+        // 9. PASSWORDLESS WEB SIGN-IN COMPLETE
         // ----------------------------------------------
 
         completed =
@@ -2281,7 +3177,7 @@ app.get(
           'Signed in';
 
         subtitle.textContent =
-          'Your Keyless approval was verified and Web Demo created a secure login session.';
+          'Your browser, Web Demo, computer and phone all completed the Keyless verification chain.';
 
         button.textContent =
           'Signed in with Keyless';
@@ -2290,7 +3186,7 @@ app.get(
           true;
 
         setStatus(
-          '✓ Phone approval verified\\n✓ Website origin verified\\n✓ Web session established',
+          '✓ Browser private-key proof verified\\n✓ Phone approval verified\\n✓ Website origin verified\\n✓ Web session established',
           'success'
         );
 

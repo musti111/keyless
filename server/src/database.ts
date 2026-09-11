@@ -876,6 +876,12 @@ ensureNullableTextColumn(
   'origin'
 );
 
+// Preserve public phone approval evidence; never store a private key.
+ensureNullableTextColumn(
+  'auth_sessions',
+  'approval_signature'
+);
+
 db.exec(`
   CREATE INDEX IF NOT EXISTS
     idx_app_auth_proof_origin

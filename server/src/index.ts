@@ -103,6 +103,7 @@ type PairingSessionRow = {
 };
 
 type AuthSessionRow = {
+  approval_signature?: string | null;
   auth_id: string;
   challenge: string;
 
@@ -311,7 +312,8 @@ function getAuthSession(
         created_at,
         expires_at,
         status,
-        approved_at
+        approved_at,
+        approval_signature
       FROM auth_sessions
       WHERE auth_id = ?
     `)
@@ -2981,11 +2983,13 @@ app.post(
         UPDATE auth_sessions
         SET
           status = 'approved',
-          approved_at = ?
+          approved_at = ?,
+          approval_signature = ?
         WHERE auth_id = ?
           AND status = 'pending'
       `).run(
         approvedAt,
+        signature,
         authId
       );
 
@@ -3475,6 +3479,8 @@ app.get(
         | undefined;
 
     return res.json({
+      // Public proof only; relying parties independently verify this signature.
+      approvalSignature: session.approval_signature ?? null,
       authId:
         session.auth_id,
 
