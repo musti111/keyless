@@ -146,8 +146,15 @@ export async function createKeylessIdentity():
    * Must remain on the phone.
    */
 
-  const keyPair =
-    nacl.sign.keyPair();
+  // Use Expo's native secure randomness explicitly: React Native may not
+  // provide the browser random source that TweetNaCl auto-detects.
+  const seed = await Crypto.getRandomBytesAsync(nacl.sign.seedLength);
+  let keyPair: nacl.SignKeyPair;
+  try {
+    keyPair = nacl.sign.keyPair.fromSeed(seed);
+  } finally {
+    seed.fill(0);
+  }
 
   const credentialId =
     Crypto.randomUUID();
