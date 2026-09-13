@@ -31,6 +31,7 @@ The suite reads the current TypeScript source. Desktop tests execute the current
 | Invalid browser credentials | Wrong client ID, random signature, and a valid signature made by an unregistered key fail. |
 | Browser challenge expiry and context | One millisecond before expiry succeeds; exact expiry and later fail without signing; swapped challenge IDs, altered signed context, and disallowed HTTP Origin fail while genuine controls succeed. |
 | Phone approval | Database-only approval, forged signatures, substituted database phone keys, copied approvals, expiry, and changed challenges fail; genuine approval creates one cookie; empty trust configuration refuses startup. |
+| Browser session binding | Start pins the supplied public browser key and a temporary HttpOnly cookie; continuation requires that cookie. Session polling requires the cookie and a signature over the transaction, one-time nonce, origin, method, and route. Copied transaction IDs, wrong keys/cookies, cross-transaction proofs, and replay/races fail; genuine polling and completion succeed. |
 | Schema migration | Approval-signature column is added to an older schema; rerunning the migration preserves existing app rows. |
 
 The repository also contains older standalone attack scripts under component `src` directories. Those can contact running services and create test records. They are deliberately excluded from this isolated runner. The original live Origin-spoof script was previously observed returning HTTP 401 after hardening.
@@ -86,3 +87,11 @@ Saved-key sign-in and live phone-signature verification passed during this harde
 Desktop private keys remain local PEM files; browser non-exportability is not a hardware-backed or XSS-resistant guarantee. Native messaging or OS-level IPC should replace the current localhost HTTP boundary in later work. Other relying applications must implement their own independent approval checks; Web Demo's pin does not automatically protect them. Database tampering can still cause denial of service and is not comprehensively prevented by this change.
 
 Before a local checkpoint, run this suite, review the intended diff, and confirm that keys, the local trust configuration, databases, and environment files are excluded. Do not stage all untracked attack scripts without reviewing their scope. Do not push unless explicitly requested.
+
+## Browser session binding scope
+
+Web Demo binds the public browser key supplied at sign-in start in its own process memory; this is not a new database trust source. A temporary HttpOnly, SameSite=Strict cookie binds continuation and redemption to that browser context. Each pending poll returns a fresh signing nonce. Neither the private key nor the binding cookie is returned in JSON or logged. The nonce and transaction ID are public protocol context, not sufficient session credentials.
+
+One sign-in attempt is supported at a time per browser profile: starting another attempt replaces the temporary cookie. After a server restart or interrupted poll, start a fresh sign-in. The existing saved browser key is retained.
+
+The regression models an attacker who knows a pending transaction ID, including a caller that spoofs Origin. It does not establish full phishing-proxy resistance, protect a stolen authenticated session cookie, or cover host/XSS compromise. The localhost cookie is not Secure; HTTPS and a broader relay analysis remain necessary before deployment. Live acceptance of this update is still required.

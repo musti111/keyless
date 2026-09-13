@@ -120,7 +120,38 @@ type AuthSessionResponse = {
 };
 
 
+type BrowserBinding = {
+  publicKey: ReturnType<typeof createPublicKey>;
+  cookie: string;
+  expiresAt: number;
+};
+const pendingBrowserBindings = new Map<string, BrowserBinding>();
+const BROWSER_BINDING_COOKIE = 'keyless_signin_browser';
+
+function browserPublicKey(value: any): ReturnType<typeof createPublicKey> {
+  if (!value || value.kty !== 'EC' || value.crv !== 'P-256' ||
+      typeof value.x !== 'string' || typeof value.y !== 'string' || 'd' in value) {
+    throw new Error('A public P-256 browser key is required.');
+  }
+  return createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: value.x, y: value.y }, format: 'jwk' });
+}
+
+function verifyBrowserRedemption(transaction: PendingWebTransaction, signature: unknown): boolean {
+  try {
+    if (typeof signature !== 'string' || transaction.expiresAt <= Date.now()) return false;
+    const bytes = Buffer.from(signature, 'base64');
+    if (bytes.length !== 64 || bytes.toString('base64') !== signature) return false;
+    const message = JSON.stringify({ type: 'keyless-web-redemption-v1',
+      transactionId: transaction.transactionId, nonce: transaction.browserNonce,
+      origin: WEB_APP_ORIGIN, method: 'POST', path: '/api/keyless/status' });
+    return verify('sha256', Buffer.from(message),
+      { key: transaction.browserBinding.publicKey, dsaEncoding: 'ieee-p1363' }, bytes);
+  } catch { return false; }
+}
+
 type PendingWebTransaction = {
+  browserBinding: BrowserBinding;
+  browserNonce: string;
   challenge: string;
   transactionId: string;
 
@@ -419,6 +450,10 @@ app.post(
         computerPublicKey,
       } =
         req.body ?? {};
+      let bindingKey: ReturnType<typeof createPublicKey>;
+      try { bindingKey = browserPublicKey(req.body?.browserPublicKey); }
+      catch { return res.status(400).json({ error: 'A public P-256 browser key is required.' }); }
+
 
       if (
         typeof computerDeviceId !==
@@ -725,6 +760,18 @@ app.post(
       // RETURN THE ONE-TIME DESKTOP CHALLENGE
       // ------------------------------------------------
 
+      if (!Number.isFinite(desktopProof.expiresAt) || desktopProof.expiresAt <= Date.now()) {
+        throw new Error('Desktop challenge expired.');
+      }
+      for (const [id, binding] of pendingBrowserBindings) {
+        if (binding.expiresAt <= Date.now()) pendingBrowserBindings.delete(id);
+      }
+      const browserCookie = createOpaqueToken();
+      pendingBrowserBindings.set(desktopProof.proofId, {
+        publicKey: bindingKey, cookie: browserCookie, expiresAt: desktopProof.expiresAt,
+      });
+      res.setHeader('Set-Cookie', BROWSER_BINDING_COOKIE + '=' + browserCookie +
+        '; HttpOnly; SameSite=Strict; Path=/; Max-Age=300');
       return res.json({
         status:
           'desktop-proof-required',
@@ -853,6 +900,13 @@ app.post(
       }
 
       console.log('');
+      const browserBinding = pendingBrowserBindings.get(proofId);
+      if (!browserBinding || browserBinding.expiresAt <= Date.now() ||
+          readCookie(req.headers.cookie, BROWSER_BINDING_COOKIE) !== browserBinding.cookie) {
+        return res.status(401).json({ error: 'Original sign-in browser is required.' });
+      }
+      // Claim synchronously before forwarding the one-time desktop proof.
+      pendingBrowserBindings.delete(proofId);
       console.log(
         'Submitting desktop private-key proof to Keyless'
       );
@@ -971,6 +1025,8 @@ app.post(
         {
           transactionId,
           challenge: authSession.challenge,
+          browserBinding,
+          browserNonce: createOpaqueToken(),
 
           authId:
             authSession.authId,
@@ -1022,9 +1078,7 @@ app.post(
         `Auth ID: ${authSession.authId}`
       );
 
-      console.log(
-        `Web transaction: ${transactionId}`
-      );
+      // Do not log browser transaction handles.
 
       console.log(
         `App: ${authSession.appName}`
@@ -1051,6 +1105,7 @@ app.post(
           'phone-approval-required',
 
         transactionId,
+        browserNonce: pendingWebTransactions.get(transactionId)!.browserNonce,
 
         appId:
           authSession.appId,
@@ -1178,6 +1233,10 @@ app.post(
           });
       }
 
+      if (readCookie(req.headers.cookie, BROWSER_BINDING_COOKIE) !== transaction.browserBinding.cookie) {
+        return res.status(401).json({ error: 'Original sign-in browser is required.' });
+      }
+
       // ------------------------------------------------
       // COMPLETED TRANSACTIONS CANNOT MINT A SESSION AGAIN
       // ------------------------------------------------
@@ -1251,6 +1310,11 @@ app.post(
         });
       }
 
+      if (!verifyBrowserRedemption(transaction, req.body?.browserSignature)) {
+        return res.status(401).json({ error: 'Valid browser session proof is required.' });
+      }
+      // Consume before awaiting the backend; duplicate signed polls cannot race.
+      transaction.browserNonce = createOpaqueToken();
       const statusResponse =
         await fetch(
           `${KEYLESS_SERVER}/auth/${encodeURIComponent(
@@ -1325,6 +1389,7 @@ app.post(
         return res.json({
           status:
             'pending',
+          browserNonce: transaction.browserNonce,
 
           expiresAt:
             authSession.expiresAt,
@@ -2844,6 +2909,7 @@ app.get(
 
               body:
                 JSON.stringify({
+                  browserPublicKey: browserClient.publicKeyJwk,
                   computerDeviceId:
                     identity.computerDeviceId,
 
@@ -3045,6 +3111,10 @@ app.get(
             1000
           );
 
+          const browserSignature = await signBrowserMessage(browserClient.privateKey,
+            JSON.stringify({ type: 'keyless-web-redemption-v1',
+              transactionId: phoneRequest.transactionId, nonce: phoneRequest.browserNonce,
+              origin: '${WEB_APP_ORIGIN}', method: 'POST', path: '/api/keyless/status' }));
           const statusResponse =
             await fetch(
               '/api/keyless/status',
@@ -3059,6 +3129,7 @@ app.get(
 
                 body:
                   JSON.stringify({
+                    browserSignature,
                     transactionId:
                       phoneRequest.transactionId,
                   }),
@@ -3081,6 +3152,7 @@ app.get(
             authStatus.status ===
             'pending'
           ) {
+            phoneRequest.browserNonce = authStatus.browserNonce;
             continue;
           }
 

@@ -8,6 +8,8 @@ const { stripTypeScriptTypes } = require('node:module');
 const { DatabaseSync } = require('node:sqlite');
 const nacl = require(require.resolve('tweetnacl', { paths: [repoFile('server')] }));
 const origin = 'http://localhost:4000';
+const browser = crypto.generateKeyPairSync('ec', {namedCurve: 'prime256v1'});
+const otherBrowser = crypto.generateKeyPairSync('ec', {namedCurve: 'prime256v1'});
 const phone = nacl.sign.keyPair();
 const attacker = nacl.sign.keyPair();
 const credentialId = 'test-enrolled-phone';
@@ -53,15 +55,23 @@ function loadWeb(file, pins = [{ credentialId, publicKey: trustedKey }]) {
 }
 function transaction() {
   const now = Date.now();
-  return { transactionId: crypto.randomUUID(), authId: crypto.randomUUID(), credentialId, challenge: crypto.randomUUID(), computerDeviceId: 'fixture-pc', computerName: 'Fixture PC', computerPublicKey: 'fixture-public-key', appId: 'web-demo', appName: 'Web Demo', origin, createdAt: now, expiresAt: now + 60000, status: 'pending', webSessionId: null };
+  return { browserBinding: { publicKey: browser.publicKey, cookie: crypto.randomUUID(), expiresAt: now + 60000 }, browserNonce: crypto.randomUUID(), transactionId: crypto.randomUUID(), authId: crypto.randomUUID(), credentialId, challenge: crypto.randomUUID(), computerDeviceId: 'fixture-pc', computerName: 'Fixture PC', computerPublicKey: 'fixture-public-key', appId: 'web-demo', appName: 'Web Demo', origin, createdAt: now, expiresAt: now + 60000, status: 'pending', webSessionId: null };
 }
 function add(web, tx) {
   db.prepare('INSERT INTO auth_sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)').run(tx.authId, tx.challenge, tx.credentialId, tx.computerDeviceId, tx.appId, tx.appName, tx.origin, tx.createdAt, tx.expiresAt, 'pending');
   web.context.fixtureTransaction = tx;
   vm.runInContext('pendingWebTransactions.set(fixtureTransaction.transactionId, fixtureTransaction)', web.context);
 }
+function redemptionRequest(tx, signingKey = browser.privateKey) {
+  const message = JSON.stringify({type: 'keyless-web-redemption-v1', transactionId: tx.transactionId,
+    nonce: tx.browserNonce, origin, method: 'POST', path: '/api/keyless/status'});
+  return {get: key => key === 'origin' ? origin : undefined,
+    headers: {cookie: 'keyless_signin_browser=' + tx.browserBinding.cookie},
+    body: {transactionId: tx.transactionId, browserSignature: crypto.sign('sha256', Buffer.from(message),
+      {key: signingKey, dsaEncoding: 'ieee-p1363'}).toString('base64')}};
+}
 async function redeem(web, tx) {
-  return call(web.routes.get('POST /api/keyless/status'), { get: key => key === 'origin' ? origin : undefined, headers: {}, body: { transactionId: tx.transactionId } });
+  return call(web.routes.get('POST /api/keyless/status'), redemptionRequest(tx));
 }
 function signed(tx, key = phone) {
   const message = JSON.stringify({ type: 'keyless-auth-v1', authId: tx.authId, challenge: tx.challenge, computerDeviceId: tx.computerDeviceId, computerPublicKey: tx.computerPublicKey, appId: tx.appId, appName: tx.appName, origin: tx.origin });
@@ -71,7 +81,69 @@ async function approve(tx, signature) {
   return call(server.routes.get('POST /auth/:authId/approve'), { params: { authId: tx.authId }, body: { credentialId: tx.credentialId, signature } });
 }
 function noCookie(result) { assert.equal(result.headers['set-cookie'], undefined); }
+async function browserRedemptionTests() {
+  const web = loadWeb(repoFile('web-demo/src/index.ts'));
+  const html=await call(web.routes.get('GET /'), {});
+  const script=html.body.match(/<script>([\s\S]*?)<\/script>/)[1];
+  new vm.Script(script);
+  const setup=transaction(), proofId=crypto.randomUUID();
+  const upstream={...setup, proofId, appProofId:crypto.randomUUID()};
+  let upstreamCalls=0;
+  web.context.signWebAppProof=()=>({signature:'fixture-app-signature'});
+  web.context.fetch=async()=>{upstreamCalls++;return {ok:true,status:200,text:async()=>JSON.stringify(upstream)}};
+  const startRoute=web.routes.get('POST /api/keyless/start');
+  const startBody={computerDeviceId:setup.computerDeviceId,computerPublicKey:setup.computerPublicKey};
+  const startRequest={get:()=>origin,headers:{},body:startBody};
+  assert.equal((await call(startRoute,startRequest)).status,400);
+  assert.equal(upstreamCalls,0);
+  const started=await call(startRoute,{...startRequest,body:{...startBody,browserPublicKey:browser.publicKey.export({format:'jwk'})}});
+  assert.equal(started.status,200); assert.match(started.headers['set-cookie'],/HttpOnly; SameSite=Strict/);
+  const cookie=started.headers['set-cookie'].split(';')[0];
+  const submit=web.routes.get('POST /api/keyless/desktop-proof');
+  const continuation={get:()=>origin,headers:{},body:{proofId,signature:'fixture-desktop-signature'}};
+  const callsBefore=upstreamCalls;
+  assert.equal((await call(submit,continuation)).status,401); assert.equal(upstreamCalls,callsBefore);
+  const continued=await call(submit,{...continuation,headers:{cookie}});
+  assert.equal(continued.status,200); assert.ok(continued.body.browserNonce);
+  const bound=vm.runInContext('pendingWebTransactions',web.context).get(continued.body.transactionId);
+  assert.equal(bound.browserBinding.cookie,cookie.split('=')[1]);
+  assert.equal(bound.browserBinding.publicKey.export({format:'pem',type:'spki'}),browser.publicKey.export({format:'pem',type:'spki'}));
+  assert.equal((await call(submit,{...continuation,headers:{cookie}})).status,401);
+  web.context.fetch=keylessFetch;
+  console.log('PASS: start binds public browser key and HttpOnly cookie; missing cookie cannot continue; binding is single-use; rendered browser script parses.');
+  const tx = transaction(); add(web, tx);
+  assert.equal((await approve(tx, signed(tx))).status, 200);
+  const route = web.routes.get('POST /api/keyless/status');
+  const copied = {get: () => origin, headers: {}, body: {transactionId: tx.transactionId}};
+  const attacks = [copied, {...copied, headers: redemptionRequest(tx).headers},
+    redemptionRequest(tx, otherBrowser.privateKey),
+    {...redemptionRequest(tx), headers: {cookie: 'keyless_signin_browser=wrong'}}];
+  for(const request of attacks) { const r=await call(route,request); assert.equal(r.status,401); noCookie(r); }
+  assert.equal(tx.status,'pending');
+  console.log('PASS: copied transaction ID, missing signature, wrong signing key, and wrong cookie cannot mint a session.');
+  const request=redemptionRequest(tx);
+  const race=await Promise.all([call(route,request),call(route,request)]);
+  assert.deepEqual(race.map(r=>r.status).sort(),[200,401]);
+  assert.equal(race.filter(r=>r.headers['set-cookie']).length,1);
+  const replay=await call(route,request); assert.equal(replay.status,409); noCookie(replay);
+  console.log('PASS: simultaneous identical signed requests issue exactly one cookie; later replay fails.');
+  const pending=transaction(); add(web,pending);
+  const old=redemptionRequest(pending), oldNonce=pending.browserNonce;
+  const poll=await call(route,old); assert.equal(poll.body.status,'pending'); noCookie(poll);
+  assert.notEqual(poll.body.browserNonce,oldNonce);
+  assert.equal((await call(route,old)).status,401);
+  assert.equal((await approve(pending,signed(pending))).status,200);
+  assert.equal((await redeem(web,pending)).status,200);
+  console.log('PASS: pending poll rotates nonce; old proof fails and fresh proof completes approved sign-in.');
+  const crossed=transaction(); add(web,crossed);
+  const badContext=redemptionRequest(tx); badContext.body.transactionId=crossed.transactionId;
+  badContext.headers=redemptionRequest(crossed).headers;
+  assert.equal((await call(route,badContext)).status,401);
+  console.log('PASS: signature from another transaction is rejected.');
+  console.log('Scope: current route handlers with fixture keys and cookies; no live state changed.');
+}
 async function main() {
+  if(process.argv.includes('--browser-redemption')) return browserRedemptionTests();
   const web = loadWeb(repoFile('web-demo/src/index.ts'));
   const tx = transaction(); add(web, tx);
   db.prepare("UPDATE auth_sessions SET status='approved', approved_at=? WHERE auth_id=?").run(Date.now(), tx.authId);

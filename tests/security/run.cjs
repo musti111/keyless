@@ -14,6 +14,7 @@ const cases = [
   ['browser-auth.cjs', '--invalid-browser-auth'],
   ['browser-auth.cjs', '--expiry-context'],
   ['phone-approval.cjs'],
+  ['phone-approval.cjs', '--browser-redemption'],
   ['approval-migration.cjs'],
 ];
 let failures = 0;

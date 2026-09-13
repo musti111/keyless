@@ -428,14 +428,14 @@ function validateBrowserPublicJwk(
   );
 }
 
-function loadBrowserClient():
-  BrowserClientRecord | null {
+function loadBrowserClients():
+  BrowserClientRecord[] {
   if (
     !fs.existsSync(
       BROWSER_CLIENT_PATH
     )
   ) {
-    return null;
+    return [];
   }
 
   const raw =
@@ -444,56 +444,96 @@ function loadBrowserClient():
       'utf8'
     );
 
+  if (!raw.trim()) {
+    throw new Error('Stored Keyless browser client record is invalid.');
+  }
+
   const parsed =
     JSON.parse(
       raw
-    ) as Partial<
-      BrowserClientRecord
-    >;
-
-  if (
-    parsed.version !==
-      1 ||
-    typeof parsed.clientId !==
-      'string' ||
-    !parsed.clientId ||
-    parsed.origin !==
-      ALLOWED_BROWSER_ORIGIN ||
-    !validateBrowserPublicJwk(
-      parsed.publicKeyJwk
-    ) ||
-    typeof parsed.registeredAt !==
-      'number' ||
-    !Number.isFinite(
-      parsed.registeredAt
-    )
-  ) {
-    throw new Error(
-      'Stored Keyless browser client record is invalid.'
     );
+
+  const candidates:
+    unknown[] =
+    Array.isArray(
+      parsed
+    )
+      ? parsed
+      : [parsed];
+
+  const records:
+    BrowserClientRecord[] =
+    [];
+
+  for (const item of candidates) {
+    if (
+      typeof item !==
+        'object' ||
+      item ===
+        null
+    ) {
+      throw new Error('Stored Keyless browser client record is invalid.');
+    }
+
+    const candidate =
+      item as Partial<
+        BrowserClientRecord
+      >;
+
+    if (
+      candidate.version !==
+        1 ||
+      typeof candidate.clientId !==
+        'string' ||
+      !candidate.clientId ||
+      candidate.origin !==
+        ALLOWED_BROWSER_ORIGIN ||
+      !validateBrowserPublicJwk(
+        candidate.publicKeyJwk
+      ) ||
+      typeof candidate.registeredAt !==
+        'number' ||
+      !Number.isFinite(
+        candidate.registeredAt
+      )
+    ) {
+      throw new Error(
+        'Stored Keyless browser client record is invalid.'
+      );
+    }
+
+    records.push({
+      version:
+        1,
+
+      clientId:
+        candidate.clientId,
+
+      origin:
+        candidate.origin,
+
+      publicKeyJwk:
+        candidate.publicKeyJwk,
+
+      registeredAt:
+        candidate.registeredAt,
+    });
   }
 
-  return {
-    version:
-      1,
-
-    clientId:
-      parsed.clientId,
-
-    origin:
-      parsed.origin,
-
-    publicKeyJwk:
-      parsed.publicKeyJwk,
-
-    registeredAt:
-      parsed.registeredAt,
-  };
+  return records;
 }
 
-function saveBrowserClient(
-  record:
-    BrowserClientRecord
+function loadBrowserClient():
+  BrowserClientRecord | null {
+  const clients =
+    loadBrowserClients();
+
+  return clients[0] ?? null;
+}
+
+function saveBrowserClients(
+  records:
+    BrowserClientRecord[]
 ) {
   fs.mkdirSync(
     path.dirname(
@@ -508,7 +548,7 @@ function saveBrowserClient(
   fs.writeFileSync(
     BROWSER_CLIENT_PATH,
     JSON.stringify(
-      record,
+      records,
       null,
       2
     ),
@@ -519,6 +559,34 @@ function saveBrowserClient(
       mode:
         0o600,
     }
+  );
+}
+
+function saveBrowserClient(
+  record:
+    BrowserClientRecord
+) {
+  const records =
+    loadBrowserClients();
+
+  const existingIndex =
+    records.findIndex(
+      (client) =>
+        client.clientId ===
+        record.clientId
+    );
+
+  if (existingIndex >= 0) {
+    records[existingIndex] =
+      record;
+  } else {
+    records.push(
+      record
+    );
+  }
+
+  saveBrowserClients(
+    records
   );
 }
 
@@ -1238,8 +1306,33 @@ function authenticateBrowserSigningRequest(
       statusCode: number;
       error: string;
     } {
+  const clientId =
+    getSingleHeader(
+      req,
+      'x-keyless-client-id'
+    );
+
+  if (!clientId) {
+    return {
+      ok:
+        false,
+
+      statusCode:
+        401,
+
+      error:
+        'Authenticated browser proof is required.',
+    };
+  }
+
   const client =
-    loadBrowserClient();
+    loadBrowserClients().find(
+      (record) =>
+        safeStringEquals(
+          record.clientId,
+          clientId
+        )
+    ) ?? null;
 
   if (!client) {
     return {
@@ -1247,18 +1340,12 @@ function authenticateBrowserSigningRequest(
         false,
 
       statusCode:
-        428,
+        403,
 
       error:
-        'No authenticated browser client is registered with this Keyless desktop agent.',
+        'Browser client is not registered with this Keyless desktop agent.',
     };
   }
-
-  const clientId =
-    getSingleHeader(
-      req,
-      'x-keyless-client-id'
-    );
 
   const challengeId =
     getSingleHeader(
@@ -1609,10 +1696,10 @@ async function handleRequest(
       req.url ===
         '/browser/status'
     ) {
-      const client =
-        loadBrowserClient();
+      const clients =
+        loadBrowserClients();
 
-      if (!client) {
+      if (!clients.length) {
         const bootstrap =
           ensureBrowserBootstrap();
 
@@ -1633,6 +1720,9 @@ async function handleRequest(
         );
       }
 
+      const client =
+        clients[clients.length - 1];
+
       return sendJson(
         req,
         res,
@@ -1649,6 +1739,9 @@ async function handleRequest(
 
           registeredAt:
             client.registeredAt,
+
+          totalClients:
+            clients.length,
         }
       );
     }
@@ -1675,21 +1768,11 @@ async function handleRequest(
       req.url ===
         '/browser/register'
     ) {
-      const existingClient =
-        loadBrowserClient();
-
-      if (
-        existingClient
-      ) {
-        return sendJson(
-          req,
-          res,
-          409,
-          {
-            error:
-              'A browser client is already registered with this Keyless desktop agent.',
-          }
-        );
+      // Enrollment remains locked once any browser has been registered.
+      if (loadBrowserClients().length) {
+        return sendJson(req, res, 409, {
+          error: 'A browser client is already registered with this Keyless desktop agent.',
+        });
       }
 
       const body =
@@ -1805,6 +1888,27 @@ async function handleRequest(
             Date.now(),
         };
 
+      const clients =
+        loadBrowserClients();
+
+      if (
+        clients.some(
+          (client) =>
+            client.clientId ===
+            record.clientId
+        )
+      ) {
+        return sendJson(
+          req,
+          res,
+          409,
+          {
+            error:
+              'This browser client is already registered with this Keyless desktop agent.',
+          }
+        );
+      }
+
       saveBrowserClient(
         record
       );
@@ -1867,60 +1971,27 @@ async function handleRequest(
       req.url ===
         '/browser/challenge'
     ) {
-      const client =
-        loadBrowserClient();
-
-      if (!client) {
-        return sendJson(
-          req,
-          res,
-          428,
-          {
-            error:
-              'No authenticated browser client is registered with this Keyless desktop agent.',
-          }
-        );
-      }
-
       const body =
         await readJsonBody(
           req
         );
 
-      const validation =
-        validateBrowserChallengeRequest(
-          body
-        );
-
-      if (
-        !validation.ok
-      ) {
-        return sendJson(
-          req,
-          res,
-          400,
-          {
-            error:
-              validation.error,
-          }
-        );
+      const validation = validateBrowserChallengeRequest(body);
+      if (!validation.ok) {
+        return sendJson(req, res, 400, { error: validation.error });
       }
-
-      if (
-        !safeStringEquals(
-          validation.request.clientId,
-          client.clientId
-        )
-      ) {
-        return sendJson(
-          req,
-          res,
-          403,
-          {
-            error:
-              'Browser client is not registered with this Keyless desktop agent.',
-          }
-        );
+      const clients = loadBrowserClients();
+      if (!clients.length) {
+        return sendJson(req, res, 428, {
+          error: 'No authenticated browser client is registered with this Keyless desktop agent.',
+        });
+      }
+      const client = clients.find(record =>
+        safeStringEquals(record.clientId, validation.request.clientId));
+      if (!client) {
+        return sendJson(req, res, 403, {
+          error: 'Browser client is not registered with this Keyless desktop agent.',
+        });
       }
 
       let challenge:
