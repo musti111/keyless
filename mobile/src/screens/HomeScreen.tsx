@@ -1,8 +1,11 @@
+import * as Crypto from 'expo-crypto';
+import { toByteArray } from 'base64-js';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 
 import {
   ActivityIndicator,
+  Alert,
   SafeAreaView,
   StyleSheet,
   Text,
@@ -44,6 +47,25 @@ export default function HomeScreen({
   onReviewSignIn,
   onRevokeComputer,
 }: Props) {
+  async function showPhoneFingerprint() {
+    try {
+      // Read only the public identity stored on this phone, never an API key.
+      const identity = await getKeylessIdentity();
+      const publicBytes = toByteArray(identity.publicKey);
+      if (publicBytes.length !== 32) throw new Error('Invalid public identity');
+      const digest = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, new Uint8Array(publicBytes));
+      const fingerprint = Array.from(new Uint8Array(digest),
+        byte => byte.toString(16).padStart(2, '0')).join('');
+      Alert.alert('Phone identity',
+        'Credential ID:\n' + identity.credentialId +
+        '\n\nPublic-key fingerprint (SHA-256):\n' +
+        fingerprint.match(/.{1,8}/g)!.join(' ') +
+        '\n\nThis identifies your public key. It does not reveal your private key.');
+    } catch {
+      Alert.alert('Identity unavailable', 'Could not read this phone’s public identity.');
+    }
+  }
+
   const hasComputer =
     Boolean(
       computerName &&
@@ -169,9 +191,8 @@ export default function HomeScreen({
             style={
               styles.profileButton
             }
-            onPress={() => {
-              // Settings later.
-            }}
+            onPress={showPhoneFingerprint}
+            accessibilityLabel="Show phone identity"
           >
             <Text
               style={
