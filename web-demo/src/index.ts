@@ -2461,7 +2461,9 @@ app.get(
                 signature,
               }),
           }
-        );
+        ).catch(() => {
+          throw new Error('Cannot reach Keyless Desktop. Make sure it is running on this computer, then try again. If it is already running, check this browser’s permission to access your local network.');
+        });
 
       const body =
         await readJson(
@@ -2542,7 +2544,9 @@ app.get(
             cache:
               'no-store',
           }
-        );
+        ).catch(() => {
+          throw new Error('Cannot reach Keyless Desktop. Make sure it is running on this computer, then try again. If it is already running, check this browser’s permission to access your local network.');
+        });
 
       const agentStatus =
         await readJson(
@@ -2717,7 +2721,9 @@ app.get(
                   client.clientId,
               }),
           }
-        );
+        ).catch(() => {
+          throw new Error('Cannot reach Keyless Desktop. Make sure it is running on this computer, then try again. If it is already running, check this browser’s permission to access your local network.');
+        });
 
       const challenge =
         await readJson(
@@ -2805,7 +2811,9 @@ app.get(
             body:
               canonicalBody,
           }
-        );
+        ).catch(() => {
+          throw new Error('Cannot reach Keyless Desktop. Make sure it is running on this computer, then try again. If it is already running, check this browser’s permission to access your local network.');
+        });
 
       const signed =
         await readJson(
@@ -2851,7 +2859,9 @@ app.get(
               cache:
                 'no-store',
             }
-          );
+          ).catch(() => {
+          throw new Error('Cannot reach Keyless Desktop. Make sure it is running on this computer, then try again. If it is already running, check this browser’s permission to access your local network.');
+        });
 
         const identity =
           await readJson(

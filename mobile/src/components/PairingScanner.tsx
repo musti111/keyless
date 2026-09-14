@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -27,6 +27,9 @@ export default function PairingScanner({
 
   const [scanned, setScanned] =
     useState(false);
+
+  const accepted = useRef(false);
+  const [scanMessage, setScanMessage] = useState('');
 
   if (!permission) {
     return (
@@ -66,34 +69,28 @@ export default function PairingScanner({
     );
   }
 
-  function handleBarcodeScanned(
-    result: BarcodeScanningResult
-  ) {
-    if (scanned) {
+  function handleBarcodeScanned(result: BarcodeScanningResult) {
+    if (accepted.current) return;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(result.data);
+    } catch {
+      setScanMessage('This is not a Keyless computer-pairing code. Scan the code shown by Keyless Desktop.');
       return;
     }
-
-    try {
-      const payload =
-        JSON.parse(result.data);
-
-      if (
-        payload.type !== 'keyless-pairing' ||
-        payload.version !== 1 ||
-        typeof payload.pairingId !== 'string'
-      ) {
-        return;
-      }
-
-      setScanned(true);
-
-      onPairingCodeScanned(
-        payload.pairingId
-      );
-    } catch {
-      // Ignore QR codes that are not
-      // valid Keyless pairing codes.
+    if (!payload || typeof payload !== 'object' ||
+        !('type' in payload) || payload.type !== 'keyless-pairing' ||
+        !('version' in payload) || payload.version !== 1 ||
+        !('pairingId' in payload) || typeof payload.pairingId !== 'string' ||
+        !payload.pairingId.trim()) {
+      setScanMessage('This is not a supported Keyless pairing code. Create a fresh code on your computer.');
+      return;
     }
+    // Lock immediately; camera callbacks can arrive before React renders again.
+    accepted.current = true;
+    setScanned(true);
+    setScanMessage('Code recognised. Checking the computer…');
+    onPairingCodeScanned(payload.pairingId);
   }
 
   return (
@@ -126,17 +123,16 @@ export default function PairingScanner({
           </Text>
 
           <Text style={styles.scanSubtitle}>
-            Scan the QR code shown by Keyless
-            Desktop.
+            Scan a fresh code from Keyless Desktop.
+            Keep the whole square visible and hold steady.
           </Text>
         </View>
 
         <View style={styles.scannerFrame} />
 
         <View style={styles.bottom}>
-          <Text style={styles.bottomText}>
-            Only scan codes from a computer you
-            intend to connect.
+          <Text style={styles.bottomText} accessibilityLiveRegion="polite">
+            {scanMessage || 'Pairing codes expire after 5 minutes. Only connect a computer you intend to trust.'}
           </Text>
         </View>
       </View>
