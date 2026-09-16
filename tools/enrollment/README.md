@@ -25,6 +25,22 @@ Install project mobile and desktop dependencies first, then run from the reposit
 
 The suite uses generated keys, simulated native APIs and temporary stores. The actual mobile signer, browser script, HTTP adapter, local approval prompt and persistence adapters are exercised. Physical test coverage is limited to the checkpoint above. Windows trust protection still relies on local filesystem permissions. Additional-phone file writers must cooperate with its lock; stale locks are not silently removed.
 
+## First-phone enrollment for an eligible installation
+
+Read-only check (loads public configuration only, starts no services):
+
+    node tools/enrollment/check-live-setup.cjs PATH_TO_KEYLESS
+
+`eligible` means the public authority and browser registration passed checks and no phone-trust file exists. It does not verify private-key availability, the phone's saved computer authority, or a complete sign-in. Any existing trust entry, including an empty, corrupt file or directory, returns `blocked-existing-trust`. Preserve existing trust; use rehearsals on an already enrolled installation.
+
+The following experimental command is only for an eligible installation with an independently verified computer authority on the phone and an existing registered browser. Stop Web Demo first; keep the phone's development server running.
+
+    node tools/enrollment/enroll-first-phone.cjs PATH_TO_KEYLESS --live
+
+Open `http://localhost:4000/keyless-enrollment` in the registered browser profile and follow the phone and local terminal approval prompts. It requires a local interactive terminal, binds only loopback, expires after five minutes, and writes the first public phone pin only after all proofs and local approval pass. It never replaces an existing trust entry. Restart normal Web Demo afterward. This does not pair the computer, create a signed-in session, or provision the initial browser/computer authority.
+
+Tests exercise live-mode HTTP and persistence with generated keys and disposable directories. Physical live first-phone enrollment remains untested. The current user's already enrolled PC is deliberately ineligible.
+
 ## Current limitations
 
-The package has no live-addition command or automatic service hook. It excludes the experimental first-phone live command. Recovery and removal are separate work. Phone approvals are copied manually; phone-side signed completion receipts are not implemented. Initial computer authority and registered browser provisioning remain prerequisites. This is a development prototype, not a production release.
+The package has no live-addition command or automatic service hook. Recovery and removal are separate work. Phone approvals are copied manually; phone-side signed completion receipts are not implemented. Initial computer authority and registered browser provisioning remain prerequisites. This is a development prototype, not a production release.
