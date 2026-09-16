@@ -900,106 +900,6 @@ app.get(
 );
 
 // ==================================================
-// REGISTER PHONE CREDENTIAL
-// ==================================================
-
-app.post(
-  '/credentials/register',
-  (req, res) => {
-    const {
-      credentialId,
-      publicKey,
-      deviceName,
-    } = req.body;
-
-    if (
-      typeof credentialId !==
-        'string' ||
-      typeof publicKey !==
-        'string' ||
-      typeof deviceName !==
-        'string' ||
-      !credentialId ||
-      !publicKey ||
-      !deviceName
-    ) {
-      return res
-        .status(400)
-        .json({
-          error:
-            'credentialId, publicKey and deviceName are required',
-        });
-    }
-
-    const existing =
-      db.prepare(`
-        SELECT
-          credential_id,
-          public_key,
-          device_name,
-          created_at
-        FROM credentials
-        WHERE credential_id = ?
-      `).get(
-        credentialId
-      ) as
-        | CredentialRow
-        | undefined;
-
-    if (
-      existing &&
-      existing.public_key !==
-        publicKey
-    ) {
-      return res
-        .status(409)
-        .json({
-          error:
-            'Credential ID is already registered with a different public key',
-        });
-    }
-
-    if (existing) {
-      db.prepare(`
-        UPDATE credentials
-        SET device_name = ?
-        WHERE credential_id = ?
-      `).run(
-        deviceName,
-        credentialId
-      );
-    } else {
-      db.prepare(`
-        INSERT INTO credentials (
-          credential_id,
-          public_key,
-          device_name,
-          created_at
-        )
-        VALUES (?, ?, ?, ?)
-      `).run(
-        credentialId,
-        publicKey,
-        deviceName,
-        Date.now()
-      );
-    }
-
-    console.log('');
-    console.log(
-      `Credential registered: ${credentialId}`
-    );
-
-    return res.json({
-      status:
-        'registered',
-
-      credentialId,
-    });
-  }
-);
-
-// ==================================================
 // START COMPUTER PAIRING
 // ==================================================
 
@@ -1160,22 +1060,30 @@ app.post(
 
     const {
       credentialId,
+      publicKey,
+      deviceName,
       signature,
     } = req.body;
 
     if (
       typeof credentialId !==
         'string' ||
+      typeof publicKey !==
+        'string' ||
+      typeof deviceName !==
+        'string' ||
       typeof signature !==
         'string' ||
       !credentialId ||
+      !publicKey ||
+      !deviceName ||
       !signature
     ) {
       return res
         .status(400)
         .json({
           error:
-            'credentialId and signature are required',
+            'credentialId, publicKey, deviceName and signature are required',
         });
     }
 
@@ -1237,12 +1145,16 @@ app.post(
         | CredentialRow
         | undefined;
 
-    if (!credential) {
+    if (
+      credential &&
+      credential.public_key !==
+        publicKey
+    ) {
       return res
-        .status(404)
+        .status(409)
         .json({
           error:
-            'Credential not registered',
+            'Credential ID is already registered with a different public key',
         });
     }
 
@@ -1255,7 +1167,7 @@ app.post(
       verifyPhoneSignature(
         message,
         signature,
-        credential.public_key
+        publicKey
       );
 
     if (!signatureValid) {
@@ -1269,6 +1181,23 @@ app.post(
 
     const transaction =
       db.transaction(() => {
+        if (!credential) {
+          db.prepare(`
+            INSERT INTO credentials (
+              credential_id,
+              public_key,
+              device_name,
+              created_at
+            )
+            VALUES (?, ?, ?, ?)
+          `).run(
+            credentialId,
+            publicKey,
+            deviceName,
+            Date.now()
+          );
+        }
+
         const result =
           db.prepare(`
             UPDATE pairing_sessions

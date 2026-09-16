@@ -33,7 +33,6 @@ import {
   getPairingSession,
   getTrustedComputers,
   PairingSession,
-  registerCredential,
   revokeTrustedComputer,
 } from './src/api/keyless';
 
@@ -135,21 +134,6 @@ export default function App() {
 
           if (identity) {
             try {
-              await registerCredential({
-                credentialId:
-                  identity.credentialId,
-
-                publicKey:
-                  identity.publicKey,
-
-                deviceName:
-                  'Mustafa Android Phone',
-              });
-
-              console.log(
-                'Existing Keyless credential registered with backend'
-              );
-
               /*
                * The backend is authoritative for whether a
                * computer is still trusted.
@@ -176,7 +160,7 @@ export default function App() {
               );
             } catch (error) {
               console.warn(
-                'Could not register or refresh existing Keyless state:',
+                'Could not refresh existing Keyless state:',
                 error
               );
             }
@@ -218,24 +202,6 @@ export default function App() {
         'Credential ID:',
         identity.credentialId
       );
-
-      const result =
-        await registerCredential({
-          credentialId:
-            identity.credentialId,
-
-          publicKey:
-            identity.publicKey,
-
-          deviceName:
-            'Mustafa Android Phone',
-        });
-
-      console.log(
-        'Credential registered with Keyless backend'
-      );
-
-      console.log(result);
 
       setScreen('identityCreated');
     } catch (error) {
@@ -1123,6 +1089,9 @@ export default function App() {
         return;
       }
 
+      const identity =
+        await getKeylessIdentity();
+
       const signed =
         await signPairingContext({
           pairingId:
@@ -1146,6 +1115,8 @@ export default function App() {
         await approvePairing(
           pairingSession.pairingId,
           signed.credentialId,
+          identity.publicKey,
+          'Mustafa Android Phone',
           signed.signature
         );
 

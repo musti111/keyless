@@ -6,6 +6,7 @@ if (Number(process.versions.node.split('.')[0]) < 24) {
 }
 if (process.argv[2]) process.env.KEYLESS_TEST_ROOT = path.resolve(process.argv[2]);
 const cases = [
+  ['enrollment.cjs'],
   ['bootstrap-expiry.cjs'],
   ['bootstrap-attempt-limit.cjs'],
   ['browser-key-creation.cjs'],

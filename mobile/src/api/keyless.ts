@@ -265,6 +265,8 @@ export async function getPairingSession(
 export async function approvePairing(
   pairingId: string,
   credentialId: string,
+  publicKey: string,
+  deviceName: string,
   signature: string
 ): Promise<PairingApprovalResponse> {
   const response =
@@ -282,6 +284,8 @@ export async function approvePairing(
 
         body: JSON.stringify({
           credentialId,
+          publicKey,
+          deviceName,
           signature,
         }),
       }
