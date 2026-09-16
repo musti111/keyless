@@ -40,6 +40,8 @@ import {
 import PairingScanner from './src/components/PairingScanner';
 
 import HomeScreen from './src/screens/HomeScreen';
+import ComputerTrustSetupScreen from './src/screens/ComputerTrustSetupScreen';
+import PhoneEnrollmentSetupScreen from './src/screens/PhoneEnrollmentSetupScreen';
 import SignInRequestScreen from './src/screens/SignInRequestScreen';
 
 import {
@@ -49,6 +51,8 @@ import {
 } from './src/storage/appState';
 
 type Screen =
+  | 'computerTrustSetup'
+  | 'phoneEnrollmentSetup'
   | 'welcome'
   | 'createIdentity'
   | 'identityCreated'
@@ -1261,6 +1265,14 @@ export default function App() {
   // HOME
   // ==================================================
 
+  if (screen === 'computerTrustSetup') {
+    return <ComputerTrustSetupScreen onClose={() => setScreen('home')} />;
+  }
+
+  if (screen === 'phoneEnrollmentSetup') {
+    return <PhoneEnrollmentSetupScreen onClose={() => setScreen('home')} />;
+  }
+
   if (screen === 'home') {
     const trustedComputer =
       trustedComputers.length > 0
@@ -1272,6 +1284,8 @@ export default function App() {
 
     return (
       <HomeScreen
+        onVerifyComputerSetup={() => setScreen('computerTrustSetup')}
+        onReviewPhoneSetup={() => setScreen('phoneEnrollmentSetup')}
         computerName={
           trustedComputer?.computerName
         }

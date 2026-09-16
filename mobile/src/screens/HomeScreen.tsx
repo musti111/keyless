@@ -23,6 +23,8 @@ import {
 } from '../crypto/identity';
 
 type Props = {
+  onVerifyComputerSetup?: () => void;
+  onReviewPhoneSetup?: () => void;
   computerName?: string;
   computerDeviceId?: string;
 
@@ -44,6 +46,8 @@ export default function HomeScreen({
   computerDeviceId,
   revokingComputer = false,
   onConnectComputer,
+  onVerifyComputerSetup,
+  onReviewPhoneSetup,
   onReviewSignIn,
   onRevokeComputer,
 }: Props) {
@@ -60,7 +64,9 @@ export default function HomeScreen({
         'Credential ID:\n' + identity.credentialId +
         '\n\nPublic-key fingerprint (SHA-256):\n' +
         fingerprint.match(/.{1,8}/g)!.join(' ') +
-        '\n\nThis identifies your public key. It does not reveal your private key.');
+        '\n\nThis identifies your public key. It does not reveal your private key.',
+        [{text: 'OK'}, ...(onVerifyComputerSetup ? [{text: 'Computer setup trust', onPress: onVerifyComputerSetup}] : []),
+          ...(onReviewPhoneSetup ? [{text:'Review phone setup',onPress:onReviewPhoneSetup}] : [])]);
     } catch {
       Alert.alert('Identity unavailable', 'Could not read this phone’s public identity.');
     }
