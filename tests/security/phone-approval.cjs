@@ -86,6 +86,41 @@ async function browserRedemptionTests() {
   const html=await call(web.routes.get('GET /'), {});
   const script=html.body.match(/<script>([\s\S]*?)<\/script>/)[1];
   new vm.Script(script);
+  const elements = new Map();
+  const handlers = {};
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, { hidden: id === 'finishButton', disabled: false, textContent: '',
+      addEventListener: (event, fn) => { handlers[id + ':' + event] = fn; } });
+    return elements.get(id);
+  };
+  let sessionResult = { authenticated: true, appName: 'Web Demo' }, delayedResolve;
+  let delay = false, failLogout = false;
+  const ui = vm.createContext({ document: { getElementById: element, addEventListener() {} },
+    console: { log() {}, error() {} }, setInterval() {}, setTimeout, TextEncoder, Uint8Array,
+    fetch: async url => {
+      if (url === '/api/logout') return { ok: !failLogout };
+      if (delay) return new Promise(resolve => { delayedResolve = resolve; });
+      return { ok: true, json: async () => sessionResult };
+    } });
+  vm.runInContext(script, ui);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(element('title').textContent, 'Signed in');
+  assert.equal(element('finishButton').hidden, false);
+  failLogout = true; await handlers['finishButton:click']();
+  assert.equal(element('finishButton').hidden, false);
+  assert.match(element('status').textContent, /Sign-out did not finish/);
+  failLogout = false; delay = true;
+  const checking = vm.runInContext('refreshSession()', ui);
+  await handlers['finishButton:click']();
+  delayedResolve({ ok: true, json: async () => sessionResult }); await checking;
+  assert.equal(element('finishButton').hidden, true);
+  assert.equal(element('keylessButton').hidden, false);
+  delay = false;
+  vm.runInContext("showSession({ appName: 'Web Demo' })", ui);
+  sessionResult = { authenticated: false };
+  await vm.runInContext('refreshSession()', ui);
+  assert.match(element('status').textContent, /session ended/);
+  console.log('PASS: actual page restores session, reports failed logout, ignores stale session response after logout and displays expiry.');
   const setup=transaction(), proofId=crypto.randomUUID();
   const upstream={...setup, proofId, appProofId:crypto.randomUUID()};
   let upstreamCalls=0;
@@ -166,6 +201,51 @@ async function main() {
   const success = await redeem(web, genuine); assert.equal(success.status, 200); assert.ok(success.headers['set-cookie']);
   const replay = await redeem(web, genuine); assert.equal(replay.status, 409); noCookie(replay);
   console.log('PASS: genuine phone approval persisted, independently verified, and minted one session; repeat redemption rejected.');
+  const sessionRoute = web.routes.get('GET /api/session');
+  const cookie = success.headers['set-cookie'].split(';')[0];
+  const sessionRequest = { headers: { cookie } };
+  assert.equal((await call(sessionRoute, sessionRequest)).body.authenticated, true);
+  // Simulate a legitimate local trust update without restarting the running RP.
+  web.context.fs.readFileSync = () => JSON.stringify({ version: 1, credentials: [
+    { credentialId: 'other-phone', publicKey: Buffer.from(attacker.publicKey).toString('base64') },
+  ] });
+  assert.equal((await call(sessionRoute, sessionRequest)).body.authenticated, false);
+  web.context.fs.readFileSync = () => JSON.stringify({ version: 1, credentials: [{ credentialId, publicKey: trustedKey }] });
+  assert.equal((await call(sessionRoute, sessionRequest)).body.authenticated, false);
+  console.log('PASS: removing a phone invalidates its session without restart; restoring its pin cannot revive that session.');
+  for (const mode of ['changed-key', 'missing-file', 'corrupt-file']) {
+    const current = transaction(); add(web, current);
+    assert.equal((await approve(current, signed(current))).status, 200);
+    const result = await redeem(web, current); assert.equal(result.status, 200);
+    const currentCookie = result.headers['set-cookie'].split(';')[0];
+    web.context.fs.readFileSync = () => {
+      if (mode === 'missing-file') throw Error('ENOENT');
+      if (mode === 'corrupt-file') return 'broken';
+      return JSON.stringify({ version: 1, credentials: [{ credentialId, publicKey: Buffer.from(attacker.publicKey).toString('base64') }] });
+    };
+    const statusRequest = { get: () => origin, headers: { cookie: currentCookie + '; keyless_signin_browser=' + current.browserBinding.cookie }, body: { transactionId: current.transactionId } };
+    assert.equal((await call(web.routes.get('POST /api/keyless/status'), statusRequest)).status, 409);
+    assert.equal((await call(sessionRoute, { headers: { cookie: currentCookie } })).body.authenticated, false);
+    web.context.fs.readFileSync = () => JSON.stringify({ version: 1, credentials: [{ credentialId, publicKey: trustedKey }] });
+  }
+  const revokedPending = transaction(); add(web, revokedPending);
+  assert.equal((await approve(revokedPending, signed(revokedPending))).status, 200);
+  web.context.fs.readFileSync = () => JSON.stringify({ version: 1, credentials: [{ credentialId: 'other-phone', publicKey: trustedKey }] });
+  assert.equal((await redeem(web, revokedPending)).status, 401);
+  web.context.fs.readFileSync = () => JSON.stringify({ version: 1, credentials: [{ credentialId, publicKey: trustedKey }] });
+  console.log('PASS: changed keys, missing/corrupt trust invalidate sessions and idempotent status; removed phone cannot redeem a pending approval.');
+  const logoutTransaction = transaction(); add(web, logoutTransaction);
+  assert.equal((await approve(logoutTransaction, signed(logoutTransaction))).status, 200);
+  const login = await redeem(web, logoutTransaction);
+  const logoutCookie = login.headers['set-cookie'].split(';')[0];
+  const logout = web.routes.get('POST /api/logout');
+  const logoutRequest = { get: () => origin, headers: { cookie: logoutCookie } };
+  assert.equal((await call(logout, { ...logoutRequest, get: () => 'http://evil.test' })).status, 403);
+  assert.equal((await call(sessionRoute, logoutRequest)).body.authenticated, true);
+  assert.equal((await call(logout, logoutRequest)).body.authenticated, false);
+  assert.equal((await call(sessionRoute, logoutRequest)).body.authenticated, false);
+  assert.equal((await call(logout, logoutRequest)).status, 200);
+  console.log('PASS: same-origin logout destroys the server session; cross-origin logout refused; repeated logout safe.');
   const copied = transaction(); add(web, copied);
   db.prepare("UPDATE auth_sessions SET status='approved', approval_signature=? WHERE auth_id=?").run(signature, copied.authId);
   const cross = await redeem(web, copied); assert.equal(cross.status, 401); noCookie(cross);

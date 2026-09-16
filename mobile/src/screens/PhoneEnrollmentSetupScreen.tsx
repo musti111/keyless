@@ -1,4 +1,5 @@
 import AdditionalPhoneScreen from './AdditionalPhoneScreen';
+import RecoverySetupScreen from './RecoverySetupScreen';
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import EnrollmentRequestScreen, { EnrollmentDisplayRequest } from './EnrollmentRequestScreen';
@@ -14,6 +15,7 @@ export default function PhoneEnrollmentSetupScreen({onClose}:{onClose:()=>void})
   const [busy,setBusy]=useState(false);
   const [scanning,setScanning]=useState(false);
   const [adding,setAdding]=useState(false);
+  const [recovering,setRecovering]=useState(false);
   useEffect(()=>{alive.current=true;review.current=createEnrollmentReview();return ()=>{alive.current=false;review.current.cancel();};},[]);
   function close(){alive.current=false;review.current.cancel();onClose();}
   async function open(encoded=text){
@@ -24,6 +26,7 @@ export default function PhoneEnrollmentSetupScreen({onClose}:{onClose:()=>void})
     finally {if(alive.current)setBusy(false);}
   }
   if(adding)return <AdditionalPhoneScreen onClose={close}/>;
+  if(recovering)return <RecoverySetupScreen onClose={close}/>;
   if(scanning)return <EnrollmentScannerScreen onCancel={()=>setScanning(false)} onScanned={data=>{setScanning(false);setText(data);void open(data);}}/>;
   async function approve(transactionId:string){
     setBusy(true);
@@ -38,6 +41,7 @@ export default function PhoneEnrollmentSetupScreen({onClose}:{onClose:()=>void})
       ? 'Your phone signed this setup request. Copy the response below to the local Keyless setup terminal. Enrollment is not complete until the computer finishes its checks.'
       : 'Scan the setup QR from your computer, or paste its signed request below. Keyless will verify it before asking you to approve.'}</Text>
     {!proof&&!request?<TouchableOpacity style={styles.button} disabled={opening.current} onPress={()=>setAdding(true)}><Text style={styles.buttonText}>Add another phone</Text></TouchableOpacity>:null}
+    {!proof&&!request?<TouchableOpacity style={styles.button} disabled={opening.current} onPress={()=>setRecovering(true)} accessibilityRole="button"><Text style={styles.buttonText}>Set up recovery</Text></TouchableOpacity>:null}
     {!proof ? <TouchableOpacity style={[styles.button,opening.current&&styles.disabled]} disabled={opening.current} onPress={()=>setScanning(true)} accessibilityRole="button"><Text style={styles.buttonText}>Scan setup QR</Text></TouchableOpacity>:null}
     {proof ? <TextInput style={styles.input} value={proof} multiline editable={false} selectTextOnFocus accessibilityLabel="Signed phone setup response"/>
       : <TextInput style={styles.input} value={text} onChangeText={setText} multiline maxLength={4097} editable={!opening.current}

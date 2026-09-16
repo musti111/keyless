@@ -43,4 +43,6 @@ Tests exercise live-mode HTTP and persistence with generated keys and disposable
 
 ## Current limitations
 
-The package has no live-addition command or automatic service hook. Recovery and removal are separate work. Phone approvals are copied manually; phone-side signed completion receipts are not implemented. Initial computer authority and registered browser provisioning remain prerequisites. This is a development prototype, not a production release.
+Recovery-code setup can now be rehearsed with the trusted iPhone and registered browser. Use `rehearse-recovery-setup.cjs PATH_TO_KEYLESS TRUSTED_PHONE_CREDENTIAL` in a dedicated terminal and **M → Review phone setup → Set up recovery** on the updated phone. The rehearsal uses only a disposable trust copy; its recovery code does not recover the live account. See [phone lifecycle checkpoint](../../docs/PHONE_LIFECYCLE.md) for steps and remaining work.
+
+The package has no live-addition command or automatic service hook. Live recovery and removal are unfinished. Recovery replacement is a tested persistence primitive, not an exposed authorization route. Phone approvals are copied manually; phone-side signed completion receipts are not implemented. Initial computer authority and registered browser provisioning remain prerequisites. This is a development prototype, not a production release.

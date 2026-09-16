@@ -150,6 +150,7 @@ function verifyBrowserRedemption(transaction: PendingWebTransaction, signature: 
 }
 
 type PendingWebTransaction = {
+  verifiedPhonePublicKey?: string;
   browserBinding: BrowserBinding;
   browserNonce: string;
   challenge: string;
@@ -180,6 +181,8 @@ type PendingWebTransaction = {
 
 type WebDemoSession = {
   sessionId: string;
+  credentialId: string;
+  phonePublicKey: string;
 
   appId: string;
   appName: string;
@@ -241,7 +244,14 @@ async function readResponseBody(
 // Provision this PUBLIC-key trust file independently of the Keyless database.
 // Never auto-create, refresh, or repair pins from database/API responses.
 function loadTrustedPhoneKeys(): Map<string, ReturnType<typeof createPublicKey>> {
-  const filename = path.join(process.cwd(), '.keyless', 'trusted-phone-keys.json');
+  const testDirectory = process.env?.KEYLESS_TEST_PHONE_TRUST_DIRECTORY;
+  if (process.env?.KEYLESS_ISOLATED_SIGNIN_TEST === '1' && !testDirectory) {
+    throw new Error('Isolated sign-in test mode requires its temporary trust directory.');
+  }
+  if (testDirectory && (process.env?.KEYLESS_ISOLATED_SIGNIN_TEST !== '1' || !path.isAbsolute(testDirectory))) {
+    throw new Error('Temporary phone trust requires explicit isolated sign-in test mode and an absolute directory.');
+  }
+  const filename = path.join(testDirectory || path.join(process.cwd(), '.keyless'), 'trusted-phone-keys.json');
   const document = JSON.parse(fs.readFileSync(filename, 'utf8'));
   if (document.version !== 1 || !Array.isArray(document.credentials) || !document.credentials.length) {
     throw new Error('A provisioned trusted-phone-keys.json file is required.');
@@ -267,11 +277,22 @@ function loadTrustedPhoneKeys(): Map<string, ReturnType<typeof createPublicKey>>
   return keys;
 }
 
-const trustedPhoneKeys = loadTrustedPhoneKeys();
+// Validate provisioning at startup; every authorization reads the current pins.
+loadTrustedPhoneKeys();
+
+function isWebSessionTrusted(session: WebDemoSession): boolean {
+  try {
+    const key = loadTrustedPhoneKeys().get(session.credentialId);
+    if (key && key.export({ format: 'der', type: 'spki' }).toString('base64') === session.phonePublicKey) return true;
+  } catch { /* Missing or malformed trust fails closed. */ }
+  webDemoSessions.delete(session.sessionId);
+  return false;
+}
 
 function verifyPinnedPhoneApproval(transaction: PendingWebTransaction, signature: unknown): boolean {
+  delete transaction.verifiedPhonePublicKey;
   try {
-    const key = trustedPhoneKeys.get(transaction.credentialId);
+    const key = loadTrustedPhoneKeys().get(transaction.credentialId);
     if (!key || typeof signature !== 'string' || transaction.expiresAt <= Date.now()) return false;
     const bytes = Buffer.from(signature, 'base64');
     if (bytes.length !== 64 || bytes.toString('base64') !== signature) return false;
@@ -286,7 +307,9 @@ function verifyPinnedPhoneApproval(transaction: PendingWebTransaction, signature
       appName: transaction.appName,
       origin: transaction.origin,
     });
-    return verify(null, Buffer.from(message, 'utf8'), key, bytes);
+    const valid = verify(null, Buffer.from(message, 'utf8'), key, bytes);
+    if (valid) transaction.verifiedPhonePublicKey = key.export({ format: 'der', type: 'spki' }).toString('base64');
+    return valid;
   } catch {
     return false;
   }
@@ -1005,7 +1028,7 @@ app.post(
       }
 
       // Unknown credentials must be enrolled out of band, never trusted from a database response.
-      if (!trustedPhoneKeys.has(authSession.credentialId)) {
+      if (!loadTrustedPhoneKeys().has(authSession.credentialId)) {
         return res.status(403).json({ error: 'Phone credential is not pinned in this Web Demo.' });
       }
       if (
@@ -1273,6 +1296,7 @@ app.post(
           presentedSessionId !==
             transaction.webSessionId ||
           !existingSession ||
+          !isWebSessionTrusted(existingSession) ||
           existingSession.expiresAt <=
             Date.now()
         ) {
@@ -1473,6 +1497,8 @@ app.post(
         Date.now();
 
       const webSession: WebDemoSession = {
+        credentialId: transaction.credentialId,
+        phonePublicKey: transaction.verifiedPhonePublicKey!,
         sessionId:
           webSessionId,
 
@@ -1600,12 +1626,22 @@ app.post(
 // WEB DEMO SESSION STATUS
 // ==================================================
 
+app.post('/api/logout', (req, res) => {
+  if (!isValidBrowserOrigin(req.get('origin'))) return res.status(403).json({ error: 'Original website required.' });
+  const sessionId = readCookie(req.headers.cookie, WEB_SESSION_COOKIE);
+  if (sessionId) webDemoSessions.delete(sessionId);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Set-Cookie', buildExpiredWebSessionCookie());
+  return res.json({ authenticated: false });
+});
+
 app.get(
   '/api/session',
   (
     req,
     res
   ) => {
+    res.setHeader('Cache-Control', 'no-store');
     const sessionId =
       readCookie(
         req.headers.cookie,
@@ -1626,6 +1662,7 @@ app.get(
 
     if (
       !session ||
+      !isWebSessionTrusted(session) ||
       session.expiresAt <=
         Date.now()
     ) {
@@ -1894,6 +1931,7 @@ app.get(
     <h1 id="title">
       Web Demo
     </h1>
+    ${process.env?.KEYLESS_ISOLATED_SIGNIN_TEST === '1' ? '<p>Enrollment verification test — using temporary phone trust.</p>' : ''}
 
     <p
       id="subtitle"
@@ -1907,6 +1945,7 @@ app.get(
     <button id="keylessButton">
       Sign in with Keyless
     </button>
+    <button id="finishButton" hidden>Finished — sign out</button>
 
     <div
       id="status"
@@ -1923,6 +1962,53 @@ app.get(
   </main>
 
   <script>
+    const finishButton = document.getElementById('finishButton');
+    let signedIn = false;
+    let checkingSession = false;
+    let sessionEpoch = 0;
+    function showSession(session) {
+      signedIn = true;
+      title.textContent = 'Signed in';
+      subtitle.textContent = 'You are signed in to ' + session.appName + '. Sign out when you have finished.';
+      button.hidden = true;
+      finishButton.hidden = false;
+      setStatus('Your phone approved this sign-in.', 'success');
+    }
+    function showSignedOut(message) {
+      sessionEpoch++;
+      signedIn = false;
+      title.textContent = 'Web Demo';
+      subtitle.textContent = 'Sign in with Keyless and approve on your phone.';
+      button.hidden = false;
+      button.disabled = false;
+      finishButton.hidden = true;
+      setStatus(message);
+    }
+    async function refreshSession(initial = false) {
+      if (checkingSession || finishButton.disabled || (!initial && !signedIn)) return;
+      checkingSession = true;
+      const epoch = sessionEpoch;
+      try {
+        const response = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
+        if (!response.ok) throw new Error('Could not check your session.');
+        const session = await response.json();
+        if (epoch !== sessionEpoch) return;
+        if (session.authenticated) showSession(session);
+        else if (signedIn) showSignedOut('Your session ended. Sign in again to continue.');
+      } catch {
+        if (signedIn) setStatus('Connection lost. Your sign-in status could not be checked. Try signing out again when connected.', 'error');
+      } finally { checkingSession = false; }
+    }
+    finishButton.addEventListener('click', async () => {
+      sessionEpoch++;
+      finishButton.disabled = true;
+      try {
+        const response = await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+        if (!response.ok) throw new Error('Sign-out did not finish. Try again.');
+        showSignedOut('You have signed out.');
+      } catch (error) { setStatus(error.message || 'Sign-out did not finish. Try again.', 'error'); }
+      finally { finishButton.disabled = false; }
+    });
     const KEYLESS_AGENT =
       'http://127.0.0.1:4100';
 
@@ -2833,6 +2919,7 @@ app.get(
     }
 
     async function startKeyless() {
+      sessionEpoch++;
       button.disabled =
         true;
 
@@ -3255,22 +3342,7 @@ app.get(
         completed =
           true;
 
-        title.textContent =
-          'Signed in';
-
-        subtitle.textContent =
-          'Your browser, Web Demo, computer and phone all completed the Keyless verification chain.';
-
-        button.textContent =
-          'Signed in with Keyless';
-
-        button.disabled =
-          true;
-
-        setStatus(
-          '✓ Browser private-key proof verified\\n✓ Phone approval verified\\n✓ Website origin verified\\n✓ Web session established',
-          'success'
-        );
+        showSession(session);
 
         console.log(
           'Keyless web sign-in complete:',
@@ -3314,6 +3386,11 @@ app.get(
         void startKeyless();
       }
     );
+    void refreshSession(true);
+    setInterval(() => { void refreshSession(); }, 15000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void refreshSession();
+    });
   </script>
 </body>
 </html>
