@@ -10,6 +10,11 @@ const {readTerminalLine}=require('./shared/private-terminal-input.cjs');
 const {verifyRecoveryCode}=require('./shared/recovery-code.cjs');
 const {listenLoopback}=require('./shared/loopback-listener.cjs');
 function readJson(file){const stat=fs.lstatSync(file);if(!stat.isFile()||stat.isSymbolicLink()||stat.size>1048576)throw Error('Regular protected configuration required');return JSON.parse(fs.readFileSync(file,'utf8'));}
+function singleBrowser(value){
+  const records=Array.isArray(value)?value:[value];
+  if(records.length!==1||!records[0]||typeof records[0]!=='object'||Array.isArray(records[0])||records[0].version!==1)throw Error('Exactly one browser registration is required.');
+  return records[0];
+}
 async function main(){
   const [rootArg,operation,credentialId,flag]=process.argv.slice(2);
   if(process.argv.length!==6||flag!=='--live'||!['setup','recover','revoke'].includes(operation)||!process.stdin.isTTY||!process.stdout.isTTY)throw Error('Usage: node tools/enrollment/manage-phone.cjs PATH setup|recover|revoke CREDENTIAL_ID --live');
@@ -28,8 +33,7 @@ async function main(){
   }
   const record=state.recovery.find(r=>r.credentialId===credentialId);
   if(operation!=='setup'&&!record)throw Error('This phone has no saved recovery code.');
-  const registeredBrowser=readJson(path.join(root,'desktop/.keyless/web-browser-client.json'));
-  if(Array.isArray(registeredBrowser))throw Error('Exactly one browser registration is required.');
+  const registeredBrowser=singleBrowser(readJson(path.join(root,'desktop/.keyless/web-browser-client.json')));
   const privateKey=c.createPrivateKey(fs.readFileSync(path.join(root,'desktop/.keyless/desktop-private.pem')));
   const options={authority,privateKey,registeredBrowser,store,credentialId,recoveryId:record?.id};
   const confirmSave=async(code,expected,signal)=>{
@@ -70,5 +74,5 @@ async function main(){
   console.log('Open http://localhost:4000/'+(operation==='setup'?'keyless-recovery-setup':'keyless-recovery-replacement')+' in your registered Chrome profile.');
   if(operation==='setup')console.log('Local setup code: '+session.setupCode);
 }
-module.exports={readJson};
+module.exports={readJson,singleBrowser};
 if(require.main===module)main().catch(error=>{console.error(error.code==='EADDRINUSE'?'Port 4000 is busy. Stop the Windows launcher, then retry.':error.message);process.exitCode=1;});
