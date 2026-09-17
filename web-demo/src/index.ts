@@ -256,6 +256,7 @@ function loadTrustedPhoneKeys(): Map<string, ReturnType<typeof createPublicKey>>
   if (document.version !== 1 || !Array.isArray(document.credentials) || !document.credentials.length) {
     throw new Error('A provisioned trusted-phone-keys.json file is required.');
   }
+  if (document.revoked !== undefined && (!Array.isArray(document.revoked) || document.revoked.some((p: any) => !p || typeof p.credentialId !== 'string' || typeof p.publicKey !== 'string'))) throw new Error('Invalid revocation records.');
   const keys = new Map<string, ReturnType<typeof createPublicKey>>();
   for (const entry of document.credentials) {
     if (
@@ -272,7 +273,7 @@ function loadTrustedPhoneKeys(): Map<string, ReturnType<typeof createPublicKey>>
       key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw]),
       format: 'der', type: 'spki',
     });
-    keys.set(entry.credentialId, key);
+    if (!(document.revoked || []).some((p: any) => p.credentialId === entry.credentialId || p.publicKey === entry.publicKey)) keys.set(entry.credentialId, key);
   }
   return keys;
 }

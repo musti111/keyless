@@ -20,7 +20,7 @@ function createRecoveryStore(directory) {
     if (!parent.isDirectory() || parent.isSymbolicLink() || !stat.isFile() || stat.isSymbolicLink() || stat.size > 1048576) throw Error('Regular protected trust required');
     const bytes = fs.readFileSync(filename), document = JSON.parse(bytes.toString('utf8'));
     if (!document || document.version !== 1 || !Array.isArray(document.credentials) || !document.credentials.length ||
-        !['credentials,version', 'credentials,recovery,version'].includes(Object.keys(document).sort().join(','))) throw Error('Invalid trust document');
+        Object.keys(document).some(key => !['version','credentials','recovery','revoked'].includes(key))) throw Error('Invalid trust document');
     const ids = new Set(), keys = new Set();
     const credentials = document.credentials.map(entry => {
       if (Object.keys(entry).sort().join(',') !== 'credentialId,publicKey') throw Error('Unsupported phone entry');
@@ -29,13 +29,15 @@ function createRecoveryStore(directory) {
       ids.add(clean.credentialId); keys.add(clean.publicKey); return Object.freeze(clean);
     });
     if (document.recovery !== undefined && !Array.isArray(document.recovery)) throw Error('Invalid recovery metadata');
-    const seen = new Set();
+    if (document.revoked !== undefined && !Array.isArray(document.revoked)) throw Error('Invalid revocation list');
+    const revoked = Object.freeze((document.revoked || []).map(entry => Object.freeze(validatePhone(entry))));
+    const seen = new Set(), recoveryIds = new Set();
     const recovery = (document.recovery || []).map(value => {
       const record = validateRecord(value);
-      if (seen.has(record.credentialId) || !credentials.some(phone => phone.credentialId === record.credentialId && phone.publicKey === record.publicKey)) throw Error('Recovery must match a trusted phone');
-      seen.add(record.credentialId); return record;
+      if (seen.has(record.credentialId) || recoveryIds.has(record.id) || !credentials.some(phone => phone.credentialId === record.credentialId && phone.publicKey === record.publicKey)) throw Error('Recovery must uniquely match a trusted phone');
+      seen.add(record.credentialId); recoveryIds.add(record.id); return record;
     });
-    return { revision: digest(bytes), credentials: Object.freeze(credentials), recovery: Object.freeze(recovery) };
+    return { revision: digest(bytes), credentials: Object.freeze(credentials), recovery: Object.freeze(recovery), revoked };
   }
   function update(expectedRevision, change) {
     if (!/^[a-f0-9]{64}$/.test(expectedRevision)) throw Error('Approved trust revision required');
@@ -46,7 +48,7 @@ function createRecoveryStore(directory) {
       const current = read();
       if (current.revision !== expectedRevision) throw Error('Trust changed; fresh approval required');
       const next = change(current);
-      const bytes = Buffer.from(JSON.stringify({ version: 1, credentials: next.credentials, recovery: next.recovery }, null, 2) + '\n');
+      const bytes = Buffer.from(JSON.stringify({ version: 1, credentials: next.credentials, recovery: next.recovery, ...((next.revoked || current.revoked).length ? { revoked: next.revoked || current.revoked } : {}) }, null, 2) + '\n');
       temporary = path.join(directory, '.phone-recovery-' + randomUUID() + '.tmp');
       const output = fs.openSync(temporary, 'wx', 0o600);
       try { fs.writeFileSync(output, bytes); fs.fsyncSync(output); } finally { fs.closeSync(output); }
@@ -64,7 +66,16 @@ function createRecoveryStore(directory) {
     const clean = validateRecord(record);
     return update(revision, state => {
       if (!state.credentials.some(phone => phone.credentialId === clean.credentialId && phone.publicKey === clean.publicKey)) throw Error('Trusted phone required');
+      if (state.revoked.some(item => item.credentialId === clean.credentialId || item.publicKey === clean.publicKey)) throw Error('Revoked phone cannot enable recovery');
+      if (state.recovery.some(item => item.id === clean.id && item.credentialId !== clean.credentialId)) throw Error('Duplicate recovery ID');
       return { credentials: state.credentials, recovery: [...state.recovery.filter(item => item.credentialId !== clean.credentialId), clean], status: 'recovery-enabled', credentialId: clean.credentialId };
+    });
+  }
+  function append(candidate, revision) {
+    const clean = validatePhone(candidate);
+    return update(revision, state => {
+      if ([...state.credentials, ...state.revoked].some(phone => phone.credentialId === clean.credentialId || phone.publicKey === clean.publicKey)) throw Error('Phone already trusted or conflicts with an existing identity');
+      return { credentials: [...state.credentials, clean], recovery: state.recovery, status: 'added', credentialId: clean.credentialId };
     });
   }
   function replace({ recoveryId, code, candidate, replacementRecord }, revision) {
@@ -72,13 +83,22 @@ function createRecoveryStore(directory) {
     return update(revision, state => {
       const old = state.recovery.find(item => item.id === recoveryId);
       if (!old || !verifyRecoveryCode(old, code)) throw Error('Recovery refused');
-      if (state.credentials.some(phone => phone.credentialId === clean.credentialId || phone.publicKey === clean.publicKey)) throw Error('New phone identity required');
-      if (nextRecord.credentialId !== clean.credentialId || nextRecord.publicKey !== clean.publicKey || nextRecord.id === old.id ||
+      if ([...state.credentials, ...state.revoked].some(phone => phone.credentialId === clean.credentialId || phone.publicKey === clean.publicKey)) throw Error('New phone identity required');
+      if (nextRecord.credentialId !== clean.credentialId || nextRecord.publicKey !== clean.publicKey || state.recovery.some(item => item.id === nextRecord.id) ||
           ['appId', 'origin', 'desktopDeviceId'].some(field => nextRecord[field] !== old[field])) throw Error('Replacement recovery scope mismatch');
-      return { credentials: state.credentials.map(phone => phone.credentialId === old.credentialId ? clean : phone),
+      return { revoked: [...state.revoked.filter(p => p.credentialId !== old.credentialId), { credentialId: old.credentialId, publicKey: old.publicKey }], credentials: state.credentials.map(phone => phone.credentialId === old.credentialId ? clean : phone),
         recovery: [...state.recovery.filter(item => item.id !== old.id), nextRecord], status: 'phone-recovered', credentialId: clean.credentialId };
     });
   }
-  return { snapshot: () => Object.freeze(read()), enable, replace };
+  function revoke({ recoveryId, code }, revision) {
+    return update(revision, state => {
+      const old = state.recovery.find(r => r.id === recoveryId);
+      if (!old || !verifyRecoveryCode(old, code)) throw Error('Recovery authorization required');
+      if (state.revoked.some(p => p.credentialId === old.credentialId)) throw Error('Already revoked');
+      return { status: 'phone-revoked', credentialId: old.credentialId, credentials: state.credentials, recovery: state.recovery,
+        revoked: [...state.revoked, { credentialId: old.credentialId, publicKey: old.publicKey }] };
+    });
+  }
+  return { snapshot: () => Object.freeze(read()), enable, replace, append, revoke };
 }
 module.exports = { createRecoveryStore };

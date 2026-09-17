@@ -213,12 +213,13 @@ async function main() {
   web.context.fs.readFileSync = () => JSON.stringify({ version: 1, credentials: [{ credentialId, publicKey: trustedKey }] });
   assert.equal((await call(sessionRoute, sessionRequest)).body.authenticated, false);
   console.log('PASS: removing a phone invalidates its session without restart; restoring its pin cannot revive that session.');
-  for (const mode of ['changed-key', 'missing-file', 'corrupt-file']) {
+  for (const mode of ['changed-key', 'missing-file', 'corrupt-file', 'revoked']) {
     const current = transaction(); add(web, current);
     assert.equal((await approve(current, signed(current))).status, 200);
     const result = await redeem(web, current); assert.equal(result.status, 200);
     const currentCookie = result.headers['set-cookie'].split(';')[0];
     web.context.fs.readFileSync = () => {
+      if (mode === 'revoked') return JSON.stringify({version:1,credentials:[{credentialId,publicKey:trustedKey}],revoked:[{credentialId,publicKey:trustedKey}]});
       if (mode === 'missing-file') throw Error('ENOENT');
       if (mode === 'corrupt-file') return 'broken';
       return JSON.stringify({ version: 1, credentials: [{ credentialId, publicKey: Buffer.from(attacker.publicKey).toString('base64') }] });
@@ -230,7 +231,7 @@ async function main() {
   }
   const revokedPending = transaction(); add(web, revokedPending);
   assert.equal((await approve(revokedPending, signed(revokedPending))).status, 200);
-  web.context.fs.readFileSync = () => JSON.stringify({ version: 1, credentials: [{ credentialId: 'other-phone', publicKey: trustedKey }] });
+  web.context.fs.readFileSync = () => JSON.stringify({ version: 1, credentials: [{ credentialId, publicKey: trustedKey }], revoked: [{credentialId,publicKey:trustedKey}] });
   assert.equal((await redeem(web, revokedPending)).status, 401);
   web.context.fs.readFileSync = () => JSON.stringify({ version: 1, credentials: [{ credentialId, publicKey: trustedKey }] });
   console.log('PASS: changed keys, missing/corrupt trust invalidate sessions and idempotent status; removed phone cannot redeem a pending approval.');

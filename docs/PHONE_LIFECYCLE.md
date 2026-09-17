@@ -1,6 +1,6 @@
 # Phone lifecycle implementation checkpoint
 
-2026-09-16: the user reports the real iPhone sign-in, signed-in page refresh, sign-out and signed-out refresh checks passed with the rehearsal's enrolled pin. Ordinary operation was restored using the normal Windows launcher. Recovery setup rehearsal is prepared below; it is not live recovery.
+2026-09-16: the user reports the real iPhone sign-in, signed-in page refresh, sign-out and signed-out refresh checks passed with the rehearsal's enrolled pin. Ordinary operation was restored using the normal Windows launcher. The physical iPhone, registered browser and local terminal recovery-setup rehearsal subsequently passed. It is not live recovery.
 
 The current scope is one person per browser profile. Shared-laptop account selection and shared-phone identities are deferred.
 
@@ -63,6 +63,37 @@ node tools/enrollment/rehearse-recovery-setup.cjs C:\Users\musty\keyless 58a6a57
 
 Open the printed localhost recovery URL in the registered Chrome profile. Scan its QR with Set up recovery, approve on the phone, paste the signed approval into the page, and enter the short local setup code printed by the terminal. After browser verification, the terminal displays a **test recovery code**. Save that code separately and enter the exact `saved ...` confirmation printed there. Do not paste the recovery code into the browser or chat. A PASS confirms only disposable recovery setup. Stop with Ctrl+C and restore the normal Windows launcher.
 
-The live authority is not silently broadened: the rehearsal clones its public configuration with a recovery purpose only in memory and writes only a temporary public trust copy. A separately authorized live recovery authority, new-phone recovery approval/transport, emergency revocation UI, and email delivery remain unfinished. Existing additional-phone tools deliberately reject trust documents containing recovery metadata rather than silently dropping it; unified live writer support must be completed before enabling recovery.
+The live authority is not silently broadened: the rehearsal clones its public configuration with a recovery purpose only in memory and writes only a temporary public trust copy. A separately authorized live recovery authority, new-phone recovery approval/transport, emergency revocation UI, and email delivery remain unfinished. Additional-phone and recovery persistence now share one validator, revision check and cooperating-writer lock. Adding a phone preserves recovery verifiers; duplicate recovery IDs are rejected. Tests cover adding before and after recovery and six competing add/recovery processes. This storage compatibility does not enable live recovery.
 
 The atomic replacement is not a claim of power-loss durability or protection against a hostile local filesystem administrator. Restoring an old trust backup can also restore an old verifier; deployment needs protected backup/rollback handling before production use. No live recovery code has been issued by this work.
+
+## 2026-09-17 checkpoint
+
+The disposable replacement rehearsal is implemented: registered browser proof, simulated replacement-phone proof, scoped desktop proof, hidden local recovery-code input and explicit replacement-code save confirmation. It removes the old pin and consumes its verifier in the disposable result only. The user completed the physical registered-browser replacement rehearsal and reported PASS. See [replacement rehearsal](../tools/enrollment/RECOVERY_REPLACEMENT.md). All 31 enrollment test files passed.
+
+Live deployment, physical replacement-phone approval and emergency revocation remain unfinished. The original rehearsal source is retained, so rerunning from that source does not demonstrate protection against restoring old backups.
+
+## Live prototype commands and remaining device verification
+
+2026-09-17: live setup, emergency revocation, and replacement commands are implemented. The live command requires an explicit --live argument, an existing browser and desktop key, and local confirmations. No live code has been issued by the assistant; activation requires the user’s physical phone approval and private save confirmation.
+
+Stop the Windows launcher before each command (these local ceremonies use port 4000). Keep the Mac development server running for phone approval.
+
+```powershell
+node tools/enrollment/manage-phone.cjs C:\Users\musty\keyless setup 58a6a57a-f7f3-48cf-af09-3a1fed6442df --live
+```
+
+On first use confirm the new recovery purpose, then open the printed URL in registered Chrome. Use the existing phone’s Set up recovery scanner, submit the public approval and short setup code, and save the LIVE recovery code privately in the terminal. Finish its exact saved confirmation. Existing test codes are never promoted. Setup can also rotate a code while the phone remains available.
+
+For an actually lost phone (do not use as a casual device test):
+
+```powershell
+node tools/enrollment/manage-phone.cjs C:\Users\musty\keyless revoke LOST_CREDENTIAL_ID --live
+node tools/enrollment/manage-phone.cjs C:\Users\musty\keyless recover LOST_CREDENTIAL_ID --live
+```
+
+Run each separately. Revocation requires the saved recovery code, registered browser proof and explicit terminal confirmation, but no lost-phone approval. It records the disabled key and keeps its recovery verifier, including when this is the last phone. Replacement uses a different phone identity, a fresh signed request approved with that phone’s biometrics, the registered browser, desktop and recovery code. It rotates the code atomically and retains the old key’s revocation record to prevent re-adding it. Copy the new phone’s public candidate JSON from Recover onto this phone into the terminal. Independently verify this computer on the new phone through Computer setup trust before approving its QR. After replacement, pair the new phone to the computer through the existing signed pairing flow so the backend can route ordinary sign-in requests. Do not reset the only working phone to manufacture a second identity.
+
+Restart the Windows launcher after a ceremony. Revocation is scoped to Web Demo protected access on this computer; it does not delete the phone’s backend credential or claim to revoke unrelated applications. Web Demo rechecks disabled keys on every session access and pending redemption; its page polls every 15 seconds. No email is sent.
+
+Automated checks cover the actual mobile crypto with mocked native authentication, real browser WebCrypto/HTTP, isolated server/SQLite routes, mixed storage races and code rotation. Only one physical iPhone is available: new-phone hardware approval, fresh-install pairing after replacement and live activation remain user checks. Backup rollback protection and production security review remain separate release blockers.
