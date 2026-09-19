@@ -1,0 +1,16 @@
+'use strict';
+const assert=require('node:assert/strict'),path=require('node:path');
+const {choices,selection}=require('../../../scripts/manage-keyless.cjs');
+const {buildPlan}=require('../../../mobile/scripts/build-iphone.cjs');
+const state={credentials:[{credentialId:'a',publicKey:'key-a'},{credentialId:'b',publicKey:'key-b'}],revoked:[{credentialId:'b',publicKey:'key-b'}],recovery:[{credentialId:'a',publicKey:'key-a',hash:'private-verifier'}]};
+assert.equal(choices(state)[0].recovery,true);assert.equal(choices(state)[1].blocked,true);
+assert(!JSON.stringify(choices(state)).includes('private-verifier'));
+for(const input of ['','0','-1','1.5','1;command','3','99999999999999999999999'])assert.throws(()=>selection(input,2));
+assert.equal(selection('2',2),1);
+const root=path.resolve(__dirname,'../../../mobile');
+const plan=buildPlan(root,'EXPO_PUBLIC_KEYLESS_SERVER_URL=http://192.168.7.212:3000\n');
+assert.equal(plan.origin,'http://192.168.7.212:3000');
+assert.deepEqual(plan.args.slice(1),['run:ios','--configuration','Release','--device','--no-bundler']);
+assert.equal(plan.bundleIdentifier,'com.mustafa.keyless.localtest');
+for(const env of ['', 'EXPO_PUBLIC_KEYLESS_SERVER_URL=http://localhost:3000', 'EXPO_PUBLIC_KEYLESS_SERVER_URL=http://evil.example', 'EXPO_PUBLIC_KEYLESS_SERVER_URL=http://192.168.1.2:3000\nEXPO_PUBLIC_KEYLESS_SERVER_URL=http://192.168.1.3:3000'])assert.throws(()=>buildPlan(root,env));
+console.log('PASS: guided selection refuses invalid commands; release build preserves app ID, bundles code and rejects invalid or ambiguous PC addresses. No app built or installed.');

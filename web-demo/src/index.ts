@@ -1627,6 +1627,37 @@ app.post(
 // WEB DEMO SESSION STATUS
 // ==================================================
 
+// Phone status is available only to a current, independently trusted session.
+app.get('/api/phones', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.get('origin') && !isValidBrowserOrigin(req.get('origin'))) return res.status(403).json({error:'Original website required.'});
+  const id = readCookie(req.headers.cookie, WEB_SESSION_COOKIE);
+  const session = id ? webDemoSessions.get(id) : undefined;
+  if (!session || session.expiresAt <= Date.now() || !isWebSessionTrusted(session)) return res.status(401).json({error:'Sign in to view your phones.'});
+  try {
+    const testDirectory = process.env?.KEYLESS_TEST_PHONE_TRUST_DIRECTORY;
+    const document = JSON.parse(fs.readFileSync(path.join(testDirectory || path.join(process.cwd(), '.keyless'), 'trusted-phone-keys.json'), 'utf8'));
+    if (document.recovery !== undefined && !Array.isArray(document.recovery)) throw new Error('Invalid recovery settings');
+    const phones = document.credentials.map((phone: {credentialId:string;publicKey:string}) => ({
+      credentialId: phone.credentialId,
+      current: phone.credentialId === session.credentialId,
+      status: (document.revoked || []).some((p: {credentialId:string;publicKey:string}) => p.credentialId === phone.credentialId || p.publicKey === phone.publicKey) ? 'revoked' : 'trusted',
+      recoveryEnabled: (document.recovery || []).some((r: {credentialId:string;publicKey:string;appId:string;origin:string}) => r.credentialId === phone.credentialId && r.publicKey === phone.publicKey && r.appId === WEB_APP_ID && r.origin === WEB_APP_ORIGIN),
+    }));
+    return res.json({phones, scope:'This website on this computer', testMode:process.env?.KEYLESS_ISOLATED_SIGNIN_TEST === '1'});
+  } catch { return res.status(503).json({error:'Phone settings are unavailable. Nothing was changed.'}); }
+});
+for (const [route, file, type] of [
+  ['/phones', 'phone-management.html', 'text/html; charset=utf-8'],
+  ['/phone-management.js', 'phone-management.js', 'application/javascript'],
+  ['/phone-management.css', 'phone-management.css', 'text/css'],
+]) app.get(route, (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.type(type).send(fs.readFileSync(path.join(process.cwd(), 'src', file), 'utf8'));
+});
+
 app.post('/api/logout', (req, res) => {
   if (!isValidBrowserOrigin(req.get('origin'))) return res.status(403).json({ error: 'Original website required.' });
   const sessionId = readCookie(req.headers.cookie, WEB_SESSION_COOKIE);
@@ -1947,6 +1978,7 @@ app.get(
       Sign in with Keyless
     </button>
     <button id="finishButton" hidden>Finished — sign out</button>
+    <p><a href="/phones">Your phones and recovery</a></p>
 
     <div
       id="status"

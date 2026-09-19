@@ -205,6 +205,14 @@ async function main() {
   const cookie = success.headers['set-cookie'].split(';')[0];
   const sessionRequest = { headers: { cookie } };
   assert.equal((await call(sessionRoute, sessionRequest)).body.authenticated, true);
+  const phonesRoute = web.routes.get('GET /api/phones');
+  assert.equal((await call(phonesRoute,{headers:{},get:()=>undefined})).status,401);
+  assert.equal((await call(phonesRoute,{...sessionRequest,get:()=> 'http://evil.test'})).status,403);
+  web.context.fs.readFileSync = () => JSON.stringify({version:1,credentials:[{credentialId,publicKey:trustedKey}],recovery:[{credentialId,publicKey:trustedKey,appId:'web-demo',origin,hash:'PRIVATE-VERIFIER',salt:'PRIVATE-SALT'}]});
+  const phoneList=await call(phonesRoute,{...sessionRequest,get:()=>undefined});
+  assert.equal(phoneList.status,200);assert.equal(phoneList.body.phones[0].current,true);assert.equal(phoneList.body.phones[0].recoveryEnabled,true);
+  assert(!JSON.stringify(phoneList.body).includes(trustedKey));assert(!JSON.stringify(phoneList.body).includes('PRIVATE'));
+  assert.equal(phoneList.headers['cache-control'],'no-store');
   // Simulate a legitimate local trust update without restarting the running RP.
   web.context.fs.readFileSync = () => JSON.stringify({ version: 1, credentials: [
     { credentialId: 'other-phone', publicKey: Buffer.from(attacker.publicKey).toString('base64') },
@@ -212,6 +220,8 @@ async function main() {
   assert.equal((await call(sessionRoute, sessionRequest)).body.authenticated, false);
   web.context.fs.readFileSync = () => JSON.stringify({ version: 1, credentials: [{ credentialId, publicKey: trustedKey }] });
   assert.equal((await call(sessionRoute, sessionRequest)).body.authenticated, false);
+  assert.equal((await call(phonesRoute,{...sessionRequest,get:()=>undefined})).status,401);
+  console.log('PASS: phone manager requires a live session, rejects foreign origins and withholds public keys and recovery verifiers.');
   console.log('PASS: removing a phone invalidates its session without restart; restoring its pin cannot revive that session.');
   for (const mode of ['changed-key', 'missing-file', 'corrupt-file', 'revoked']) {
     const current = transaction(); add(web, current);
