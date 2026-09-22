@@ -47,8 +47,7 @@ or the App Store. Apple signing/provisioning restrictions still apply.
 After installation, stop the Mac development server, reopen Keyless, compare
 the phone identity with the existing credential, and sign in from Windows.
 Then close and reopen the app once more with the Mac development server still
-stopped. These are physical-device checks and have not been performed by the
-Windows agent. Keep Windows services running and both devices on the local
+stopped. On 2026-09-19, the owner reported that the installed app opened and approved sign-in with the Mac development server stopped. Keep Windows services running and both devices on the local
 network. The bundled PC address requires rebuilding if that address changes.
 
 ## Release status
@@ -63,3 +62,7 @@ Before a public release: independently review the authentication and recovery
 design, protect against restoration of old trust/recovery backups, complete
 two-device replacement/pairing tests, and complete installation/usability tests.
 No public release, external audit or rollback protection is claimed here.
+
+## Review checkpoint ? 2026-09-22
+
+The local mobile navigation and SQLite rollback tests were restored to the tested repository versions at the owner?s request. Recovery-store updates now refuse oversized serialized files before committing, and reject malformed, duplicate or conflicting revocation records. This does not prevent restoring a complete old trust file: rollback resistance still needs an independent protected state anchor and a crash-recovery design. The read-only phone manager and local menu do not replace independent security review.

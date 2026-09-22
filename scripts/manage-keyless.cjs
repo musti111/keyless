@@ -16,7 +16,7 @@ async function main(){
   const action=actions[selection(await readTerminalLine('Choose an action: '),actions.length)];
   if(phone.blocked&&action.operation!=='recover')throw Error('This phone is already blocked. Use recovery with a different phone identity.');
   if(!phone.recovery&&action.operation!=='setup')throw Error('This phone has no recovery code. Set one up while you still have the phone.');
-  if(await listening(4000))throw Error('The Web Demo is running. Press Ctrl+C in its Windows launcher window, then reopen Manage-Keyless.cmd. Keep the Mac launcher running for iPhone approval.');
+  if(await listening(4000))throw Error('The Web Demo is running. Press Ctrl+C in its Windows launcher window, then reopen Manage-Keyless.cmd. Open Keyless on your iPhone for approval.');
   console.log('\n'+action.label+' for '+JSON.stringify(phone.credentialId)+'. Follow the browser and local prompts.');
   const child=spawn(process.execPath,[path.join(root,'tools/enrollment/manage-phone.cjs'),root,action.operation,phone.credentialId,'--live'],{cwd:root,stdio:'inherit',windowsHide:true});
   child.once('error',()=>{console.error('Could not start phone management.');process.exitCode=1;});

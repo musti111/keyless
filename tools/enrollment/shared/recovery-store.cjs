@@ -30,7 +30,16 @@ function createRecoveryStore(directory) {
     });
     if (document.recovery !== undefined && !Array.isArray(document.recovery)) throw Error('Invalid recovery metadata');
     if (document.revoked !== undefined && !Array.isArray(document.revoked)) throw Error('Invalid revocation list');
-    const revoked = Object.freeze((document.revoked || []).map(entry => Object.freeze(validatePhone(entry))));
+    const revokedIds = new Set(), revokedKeys = new Set();
+    const revoked = Object.freeze((document.revoked || []).map(entry => {
+      if (!entry || Object.keys(entry).sort().join(',') !== 'credentialId,publicKey') throw Error('Unsupported revocation entry');
+      const clean = validatePhone(entry);
+      if (revokedIds.has(clean.credentialId) || revokedKeys.has(clean.publicKey)) throw Error('Duplicate revocation');
+      if (credentials.some(phone => (phone.credentialId === clean.credentialId || phone.publicKey === clean.publicKey) &&
+          (phone.credentialId !== clean.credentialId || phone.publicKey !== clean.publicKey))) throw Error('Conflicting revocation identity');
+      revokedIds.add(clean.credentialId); revokedKeys.add(clean.publicKey);
+      return Object.freeze(clean);
+    }));
     const seen = new Set(), recoveryIds = new Set();
     const recovery = (document.recovery || []).map(value => {
       const record = validateRecord(value);
@@ -49,6 +58,8 @@ function createRecoveryStore(directory) {
       if (current.revision !== expectedRevision) throw Error('Trust changed; fresh approval required');
       const next = change(current);
       const bytes = Buffer.from(JSON.stringify({ version: 1, credentials: next.credentials, recovery: next.recovery, ...((next.revoked || current.revoked).length ? { revoked: next.revoked || current.revoked } : {}) }, null, 2) + '\n');
+      // Never commit a document the next read would reject as oversized.
+      if (bytes.length > 1048576) throw Error('Trust file would exceed its size limit. Nothing changed.');
       temporary = path.join(directory, '.phone-recovery-' + randomUUID() + '.tmp');
       const output = fs.openSync(temporary, 'wx', 0o600);
       try { fs.writeFileSync(output, bytes); fs.fsyncSync(output); } finally { fs.closeSync(output); }

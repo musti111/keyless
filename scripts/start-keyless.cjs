@@ -106,7 +106,7 @@ async function main() {
   }
   if(stopping)return;
   console.log(process.platform==='win32'
-    ? '\nWindows services started. Open http://localhost:4000 in your registered Chrome profile. Keep the Mac launcher running for the iPhone app.'
+    ? '\nWindows services started. Open http://localhost:4000 in your registered Chrome profile. Open Keyless on your iPhone. The installed Release app does not need the Mac launcher.'
     : '\nExpo started. Open Keyless on your iPhone and select this development server. Keep the Windows launcher running too.');
   console.log('Keep this window open. Press Ctrl+C to stop.');
   let checking=false;
