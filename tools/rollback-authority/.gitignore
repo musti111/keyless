@@ -1,0 +1,11 @@
+# Rebuilt from the checked-in app sources by the test/typecheck entry points.
+/web-demo-fixture.ts
+/mobile/recovery-setup-authority.ts
+/mobile/recovery-replacement-authority.ts
+/mobile/additional-phone-authority.ts
+/mobile/additional-phone-request-authority.ts
+# Never commit test databases or runtime state.
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
