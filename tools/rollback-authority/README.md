@@ -448,3 +448,25 @@ There is no completed-plan retention/cleanup policy or multi-operation queue yet
 Power loss, hostile local filesystem races, directory-entry durability and
 authority-database rollback are not covered by the process-exit tests. The
 older ticket-only staged store remains solely for its existing fixtures.
+
+## Phone relay connected to durable setup
+
+`durable-phone-setup.cjs` joins recovery-setup phone responses to the durable
+installer. It snapshots the caller's original reviewed policy and bundle, checks
+the exact phone response shape/identity, verifies the complete proof bundle
+before saving it, and derives candidate bytes with the same semantic verifier.
+The authority independently checks its current policy. Receipts still come from
+the independently signed service response and are verified by the mobile code.
+
+All 88 tests pass. Three connected HTTP tests interrupt after preparation,
+installation and finish, close/reopen the relay, and resend the same signed phone
+response. Local bytes converge to the approved document and generation stays at
+one, including repeated delivery. These tests use caught interruptions for the
+relay; the installer tests above separately use abrupt child-process exits.
+
+This bridge covers recovery setup only. Reopening still requires the same
+original reviewed policy/bundle from the test controller, a fresh relay token,
+and an unexpired request. It does not recover expired phone sessions or persist
+all relay configuration. A saved installer can be resumed separately. Automatic
+mobile retry/navigation, real device networking, and replacement/addition relay
+bridges remain unfinished. No live app navigation imports this module.

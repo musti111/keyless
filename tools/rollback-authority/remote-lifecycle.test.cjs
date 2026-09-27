@@ -253,3 +253,27 @@ test('durable installation rejects wrong candidate bytes without installing them
     assert.equal((await x.client.call('read',{scope})).phase,'pending');
   }finally{local.close();await x.close();}
 });
+
+for(const interruption of ['prepared','installed','finished']){
+  test('phone HTTP retry resumes durable setup after '+interruption,async()=>{
+    require('./build-mobile-fixture.cjs').buildMobile();
+    const x=await prepare('setup'),mobile=x.mobile(),directory=fs.mkdtempSync(path.join(os.tmpdir(),'keyless-durable-phone-'));
+    const target=path.join(directory,'trusted-phone-keys.json');fs.writeFileSync(target,x.document);
+    let relay;
+    try{
+      const encoded=JSON.stringify({type:'keyless-anchor-mobile-setup-test-v1',audience,scope,generation:0,recoveryPublicKey:x.bundle.recoveryPublicKey,desktopBindingSignature:x.bundle.desktopBindingSignature,
+        request:{type:'keyless-recovery-setup-request-v1',context:x.bundle.context,signature:x.bundle.desktopSignature}});
+      const approval=await mobile.load('recovery-setup-authority').reviewAuthorityRecoverySetup(encoded,{audience,scope}),response=await approval.approve();
+      const options={directory,policy:x.policy,bundle:x.bundle,client:x.client,receipt:x.receipt};
+      relay=await require('./durable-phone-setup.cjs').serveDurablePhoneSetup({...options,checkpoint:phase=>{if(phase===interruption)throw Error('Interrupted');}});
+      const send=()=>mobile.load('authority-completion').submitConfirmed(response,{audience,scope,generation:0,transactionId:response.transactionId},x.servicePublicKey,mobile.load('fixture-phone-transport').fixturePhoneTransport(relay));
+      await assert.rejects(send());
+      await relay.close();relay=undefined;
+      relay=await require('./durable-phone-setup.cjs').serveDurablePhoneSetup(options);
+      await send();await send();
+      assert.equal((await x.client.call('read',{scope})).generation,1);
+      assert.deepEqual(fs.readFileSync(target),x.next);
+      assert.equal(mobile.events.filter(value=>value==='biometric').length,1);
+    }finally{if(relay)await relay.close();await x.close();}
+  });
+}
