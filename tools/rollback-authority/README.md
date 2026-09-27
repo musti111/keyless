@@ -424,3 +424,27 @@ database. Older fixture schemas are rejected explicitly; there is no automatic
 migration that could pretend to reconstruct missing key history. Existing live
 Keyless data is unaffected. Authority-database rollback protection itself remains
 an operational/protocol requirement, as described in HOSTING.md.
+
+## Durable installation journal — September 28
+
+`durable-install.cjs` saves one immutable proof bundle and candidate document in
+a local SQLite journal before contacting the authority. On resumption it reads
+fresh signed authority state, prepares only from the matching original state,
+installs only bytes matching the approved digest, and finishes only the matching
+transaction. Already finished operations do not advance generation again.
+The journal stores signatures/public verifier material, not plaintext recovery
+codes. Existing saved plans cannot be overwritten through its API.
+
+SQLite holds the cooperating installer lock across the operation, releasing it
+when a process exits. Tests abruptly exit child processes after prepare, stage,
+installation and authority finish, then reopen and resume successfully. A fifth
+case resumes a saved but unstarted plan; another rejects mismatching candidate
+bytes without installing them. Full suite: 85 passing tests.
+
+This is isolated local orchestration, not yet connected to the phone relay.
+Holding a database transaction across network calls trades concurrency for a
+simple lock; competing installers may receive a busy error and must retry later.
+There is no completed-plan retention/cleanup policy or multi-operation queue yet.
+Power loss, hostile local filesystem races, directory-entry durability and
+authority-database rollback are not covered by the process-exit tests. The
+older ticket-only staged store remains solely for its existing fixtures.

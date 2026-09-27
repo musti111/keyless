@@ -209,3 +209,47 @@ test('authority refuses older schemas rather than inventing missing recovery his
   const db = new DatabaseSync(filename); db.exec('PRAGMA user_version=1'); db.close();
   assert.throws(() => openAuthority(filename, c.generateKeyPairSync('ed25519').privateKey), /history schema/);
 });
+
+for(const interruption of ['saved','prepared','staged','installed','finished']){
+  test('durable installation resumes after '+interruption,async()=>{
+    const x=await prepare('setup'),directory=fs.mkdtempSync(path.join(os.tmpdir(),'keyless-durable-'));
+    const {durableInstall}=require('./durable-install.cjs');
+    const target=path.join(directory,'trusted-phone-keys.json');fs.writeFileSync(target,x.document);
+    let local=durableInstall(directory,scope,x.client);
+    try{
+      const plan={scope,action:x.action,bundle:x.bundle,nextDocument:x.next.toString('utf8')};
+      local.save(plan);
+      local.close();local=null;
+      if(interruption!=='saved'){
+        const {fork}=require('node:child_process');
+        await new Promise((resolve,reject)=>{
+          const child=fork(path.join(__dirname,'install-crash-worker.cjs'),[directory,scope,interruption],{stdio:['ignore','ignore','ignore','ipc']});
+          const timer=setTimeout(()=>{child.kill();reject(Error('Crash worker timed out'));},10000);
+          child.on('message',async message=>{
+            try{const state=await x.client.call(message.action,message.args);if(child.connected)child.send({id:message.id,state});}
+            catch(error){if(child.connected)child.send({id:message.id,error:error.message});}
+          });
+          child.once('error',error=>{clearTimeout(timer);reject(error);});
+          child.once('exit',code=>{clearTimeout(timer);code===17?resolve():reject(Error('Unexpected worker exit '+code));});
+        });
+      }
+      local=durableInstall(directory,scope,x.client);
+      const state=await local.resume();assert.equal(state.generation,1);assert.equal(state.phase,'active');
+      assert.deepEqual(fs.readFileSync(target),x.next);
+      assert.equal((await local.resume()).generation,1);
+      assert(!await x.client.accepts(scope,x.document));
+      assert.throws(()=>local.save({...plan,nextDocument:'different'}),/overwritten/);
+    }finally{local?.close();await x.close();}
+  });
+}
+test('durable installation rejects wrong candidate bytes without installing them',async()=>{
+  const x=await prepare('setup'),directory=fs.mkdtempSync(path.join(os.tmpdir(),'keyless-durable-invalid-'));
+  const {durableInstall}=require('./durable-install.cjs'),target=path.join(directory,'trusted-phone-keys.json');
+  fs.writeFileSync(target,x.document);const local=durableInstall(directory,scope,x.client);
+  try{
+    local.save({scope,action:x.action,bundle:x.bundle,nextDocument:'tampered'});
+    await assert.rejects(local.resume(),/does not match/);
+    assert.equal(fs.readFileSync(target,'utf8'),x.document);
+    assert.equal((await x.client.call('read',{scope})).phase,'pending');
+  }finally{local.close();await x.close();}
+});
