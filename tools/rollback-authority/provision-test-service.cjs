@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),c=require('node:crypto');
 const {initializeFixture}=require('./authority.cjs'),{reviewServiceConfig}=require('./service-config.cjs'),p=require('./protocol.cjs');
-function provisionTestService(directory,endpoint){
+function provisionTestService(directory,endpoint,clientDirectory=directory){
   if(!path.isAbsolute(directory)||fs.existsSync(directory))throw Error('New absolute test directory required');
   const service=c.generateKeyPairSync('ed25519'),desktop=c.generateKeyPairSync('ed25519'),phone=c.generateKeyPairSync('ed25519'),browser=c.generateKeyPairSync('ec',{namedCurve:'prime256v1'}),issuer=c.generateKeyPairSync('ed25519');
   const pem=key=>key.export({type:'spki',format:'pem'}),secret=key=>key.export({type:'pkcs8',format:'pem'});
@@ -17,7 +17,7 @@ function provisionTestService(directory,endpoint){
   initializeFixture(path.join(directory,'authority.sqlite'),{audience,scope,clientId,clientKey:pem(desktop.publicKey),issuerKey:pem(issuer.publicKey),revision:p.hash(document),
     recoveryPolicy:{document,application,setupCredentialId:credentialId,recoveryId:null,desktopPublicKey:pem(desktop.publicKey),browserPublicKeyJwk:browser.publicKey.export({format:'jwk'})}});
   // Disposable simulator identities are separate from the service's runtime inputs.
-  write('test-client-private.json',JSON.stringify({type:'keyless-disposable-client-v1',clientId,application,credentialId,desktopPrivateKey:secret(desktop.privateKey),phonePrivateKey:secret(phone.privateKey),browserPrivateKey:secret(browser.privateKey)},null,2)+'\n');
+  fs.writeFileSync(path.join(clientDirectory,'test-client-private.json'),JSON.stringify({type:'keyless-disposable-client-v1',clientId,application,credentialId,desktopPrivateKey:secret(desktop.privateKey),phonePrivateKey:secret(phone.privateKey),browserPrivateKey:secret(browser.privateKey)},null,2)+'\n',{flag:'wx',mode:0o600});
   return{directory,scope,audience,configurationFingerprint:reviewed.configurationFingerprint};
 }
 module.exports={provisionTestService};
