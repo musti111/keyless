@@ -39,3 +39,30 @@ Nothing is persisted to phone trust and no network request is made.
 
 The fixture protocol and experimental recovery verifier remain test-only. A
 provider choice does not authorize creating a paid service or moving live trust.
+
+## Runtime package and preflight
+
+`build-service-package.cjs <new-absolute-directory>` copies an explicit allowlist
+of 12 runtime files and writes a SHA-256 manifest. It includes only Node built-in
+dependencies and three existing canonical proof helpers; it does not copy the
+repository wholesale, install dependencies, or include private keys/database
+files. Reusing an existing output directory is rejected. Tests load this package
+outside the repository and run its preflight successfully.
+
+Inside that package, run:
+
+```text
+node tools/rollback-authority/service-preflight.cjs <public-config.json> <private-key.pem> <authority.sqlite>
+```
+
+All three input paths must be absolute. Supply only generated disposable test
+material. The checker reads the database in read-only mode, refuses a missing
+database or unsupported history schema, verifies the service signing key against
+the public configuration, and checks audience/scope/current document consistency.
+It opens no network listener and logs no private key. It is not a full policy
+audit, filesystem permissions audit, or proof of rollback resistance.
+
+This package is a deployment building block, not a public server entry point.
+The TLS-facing adapter, authenticated initial provisioning and private endpoint
+access controls must be completed before any hosted test. No paid service has
+been created. Full repository suite at this checkpoint: 91 passing tests.
