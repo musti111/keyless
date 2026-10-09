@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),c=require('node:crypto'),{DatabaseSync}=require('node:sqlite');
 const {reviewServiceConfig}=require('./service-config.cjs'),p=require('./protocol.cjs');
 function regular(file,max){if(!path.isAbsolute(file))throw Error('Absolute path required');const stat=fs.lstatSync(file);if(!stat.isFile()||stat.isSymbolicLink()||stat.size>max)throw Error('Invalid service file');return fs.readFileSync(file);}
-function servicePreflight({configFile,keyFile,databaseFile}){
+function servicePreflight({configFile,keyFile,databaseFile,allowPending=false}){
   const reviewed=reviewServiceConfig(JSON.parse(regular(configFile,4096).toString('utf8')));
   const key=c.createPrivateKey(regular(keyFile,4096));
   if(key.asymmetricKeyType!=='ed25519'||c.createPublicKey(key).export({type:'spki',format:'pem'})!==reviewed.config.publicKey)throw Error('Service key does not match pinned configuration');
@@ -16,9 +16,10 @@ function servicePreflight({configFile,keyFile,databaseFile}){
     const rows=db.prepare('SELECT scope,state,policy FROM anchors').all();
     if(rows.length!==1||rows[0].scope!==reviewed.config.scope||!rows[0].policy)throw Error('One proof-verifying fixture scope required');
     const state=JSON.parse(rows[0].state),policy=JSON.parse(rows[0].policy);
-    if(state.scope!==reviewed.config.scope||state.phase!=='active'||!Number.isSafeInteger(state.generation)||state.generation<0||p.hash(policy.document)!==state.revision)throw Error('Database needs reconciliation');
+    if(state.scope!==reviewed.config.scope||!['active',...(allowPending?['pending']:[])].includes(state.phase)||!Number.isSafeInteger(state.generation)||state.generation<0||p.hash(policy.document)!==state.revision)throw Error('Database needs reconciliation');
+    if(state.phase==='pending'&&(!state.nextPolicy||p.hash(state.nextPolicy.document)!==state.nextRevision||!state.transactionId||!state.bundleHash))throw Error('Pending database needs reconciliation');
     for(const table of ['recovery_keys','revisions','transactions','nonces'])db.prepare('SELECT * FROM '+table+' LIMIT 0').all();
-    return{status:'private-test-preflight-passed',endpoint:reviewed.config.endpoint,scope:reviewed.config.scope,generation:state.generation,configurationFingerprint:reviewed.configurationFingerprint};
+    return{status:'private-test-preflight-passed',endpoint:reviewed.config.endpoint,scope:reviewed.config.scope,phase:state.phase,generation:state.generation,configurationFingerprint:reviewed.configurationFingerprint};
   }finally{db.close();}
 }
 module.exports={servicePreflight};

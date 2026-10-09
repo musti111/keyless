@@ -66,3 +66,28 @@ This package is a deployment building block, not a public server entry point.
 The TLS-facing adapter, authenticated initial provisioning and private endpoint
 access controls must be completed before any hosted test. No paid service has
 been created. Full repository suite at this checkpoint: 91 passing tests.
+
+## Startup candidate — October 9
+
+The package now includes `provision-test-service.cjs` and `start-test-service.cjs`.
+Provisioning requires a new absolute directory and HTTPS candidate endpoint. It
+generates only disposable service, desktop, browser and phone identities, writes
+public configuration plus private files separately, and creates a proof-verifying
+fixture database. It never imports or modifies live identities. Do not upload the
+`test-client-private.json` simulator file to a service host.
+
+Startup takes an absolute JSON runtime-spec path with six absolute paths:
+`configFile`, `keyFile`, `databaseFile`, `tlsKeyFile`, `tlsCertFile`, and
+`accessTokenFile`. The certificate must match the configured hostname, validity
+period and TLS private key. Service signing identity must match its configured
+pin. Preflight accepts consistent pending transactions for restart recovery, but
+still rejects inconsistent state. Runtime output contains public endpoint/state
+and loopback port, not private keys or the access token.
+
+The listener remains on 127.0.0.1 at an ephemeral port. This startup candidate is
+not yet a public deployment configuration or a physical iPhone connection. The
+tests run the packaged startup CLI, stop/restart it, check persisted replay
+rejection, and refuse invalid startup identities. On Windows SIGTERM terminates
+the child process; this does not validate Unix graceful signal behavior. Public
+binding, fixed-port hosting, operator provisioning, key distribution, and a
+provider-specific deployment remain outstanding.
