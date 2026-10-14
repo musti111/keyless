@@ -1,9 +1,11 @@
+import { runHostedPhoneProof } from '../crypto/hostedPhoneProof';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity } from 'react-native';
 import { checkHostedTestHealth } from '../api/hostedTestHealth';
 
 export default function HostedTestConnectionScreen({ onClose }: { onClose: () => void }) {
   const [phase, setPhase] = useState<'ready' | 'checking' | 'success' | 'failed'>('ready');
+  const [proof, setProof] = useState<'ready' | 'checking' | 'success' | 'failed'>('ready');
   const alive = useRef(true), request = useRef<AbortController | null>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; request.current?.abort(); }; }, []);
   function close() { alive.current = false; request.current?.abort(); onClose(); }
@@ -15,6 +17,14 @@ export default function HostedTestConnectionScreen({ onClose }: { onClose: () =>
     catch { if (alive.current) setPhase('failed'); }
     finally { clearTimeout(timeout); request.current = null; }
   }
+  async function approveProof() {
+    if(request.current)return;
+    const controller=new AbortController();request.current=controller;setProof('checking');
+    const timer=setTimeout(()=>controller.abort(),60000);
+    try{await runHostedPhoneProof(controller.signal);if(alive.current)setProof('success');}
+    catch{if(alive.current)setProof('failed');}
+    finally{clearTimeout(timer);request.current=null;}
+  }
   return <ScrollView style={styles.page} contentContainerStyle={styles.content}>
     <Text style={styles.label}>HOSTED TEST</Text>
     <Text accessibilityRole="header" style={styles.heading}>Check connection</Text>
@@ -25,9 +35,12 @@ export default function HostedTestConnectionScreen({ onClose }: { onClose: () =>
       {phase === 'checking' ? 'Connecting…' : phase === 'success' ? 'Connected to the test server. Phone approval has not been tested yet.' : phase === 'failed' ? 'Could not confirm the connection. Check your internet connection and try again.' : 'Ready to test.'}
     </Text>
     {phase === 'checking' && <ActivityIndicator accessibilityLabel="Checking connection" />}
-    <TouchableOpacity accessibilityRole="button" disabled={phase === 'checking'} accessibilityState={{ disabled: phase === 'checking' }} onPress={() => void check()} style={[styles.button, phase === 'checking' && styles.disabled]}>
+    <TouchableOpacity accessibilityRole="button" disabled={phase === 'checking' || proof === 'checking'} accessibilityState={{ disabled: phase === 'checking' || proof === 'checking' }} onPress={() => void check()} style={[styles.button, phase === 'checking' && styles.disabled]}>
       <Text style={styles.buttonText}>{phase === 'checking' ? 'Checking…' : 'Check connection'}</Text>
     </TouchableOpacity>
+    <Text style={styles.body}>Optional signature test: sends your public key and asks for biometric approval. This proves possession of your phone key; it does not sign in or enroll this phone.</Text>
+    <Text accessibilityLiveRegion="polite" style={styles.result}>{proof==='checking'?'Verifying server and requesting approval…':proof==='success'?'Phone signature verified. The signed server confirmation also passed. No account access was granted.':proof==='failed'?'Signature test did not finish. You can try again.':'Ready for signature test.'}</Text>
+    <TouchableOpacity accessibilityRole="button" disabled={proof==='checking'||phase==='checking'} accessibilityState={{disabled:proof==='checking'||phase==='checking'}} onPress={()=>void approveProof()} style={[styles.button,(proof==='checking'||phase==='checking')&&styles.disabled]}><Text style={styles.buttonText}>Approve signature test</Text></TouchableOpacity>
     <TouchableOpacity accessibilityRole="button" onPress={close} style={styles.close}><Text style={styles.body}>Close</Text></TouchableOpacity>
   </ScrollView>;
 }

@@ -19,7 +19,10 @@ async function startRenderTest(env=process.env){
  const accessToken=fs.readFileSync(tokenFile,'utf8').trim();
  const key=c.createPrivateKey(fs.readFileSync(spec.keyFile));const authority=openAuthority(spec.databaseFile,key);
  try{
-  const server=http.createServer({maxHeaderSize:8192},renderHandler({authority,hostname,accessToken}));
+  const rpc=renderHandler({authority,hostname,accessToken});
+  const publicConfig=JSON.parse(fs.readFileSync(spec.configFile,'utf8'));
+  const proof=env.KEYLESS_PHONE_PROOF_TEST==='enabled'?require('./phone-proof.cjs').phoneProofHandler({key,hostname,audience:publicConfig.audience,scope:publicConfig.scope}):null;
+  const server=http.createServer({maxHeaderSize:8192},(req,res)=>{if(proof&&req.url?.startsWith('/phone-proof/'))return proof(req,res);return rpc(req,res);});
   server.maxConnections=32;server.requestTimeout=5000;server.headersTimeout=5000;server.keepAliveTimeout=1000;server.maxRequestsPerSocket=20;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'0.0.0.0',resolve);});
   let stopping;return{info:{...checked,mode:'render-disposable-test',port},stop(){return stopping||=(new Promise(resolve=>{server.close(()=>{authority.close();resolve();});server.closeAllConnections();}));}};

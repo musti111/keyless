@@ -1,7 +1,7 @@
 'use strict';
 // Copy an explicit runtime allowlist. Never copy repository credentials/data.
 const fs=require('node:fs'),path=require('node:path'),c=require('node:crypto');
-const runtime=['authority.cjs','protocol.cjs','server.cjs','tls-server.cjs','repo-path.cjs','recovery-verifier.cjs','revocation-verifier.cjs','lifecycle-verifier.cjs','service-config.cjs','service-preflight.cjs','start-test-service.cjs','provision-test-service.cjs','render-handler.cjs','start-render-test.cjs'];
+const runtime=['authority.cjs','protocol.cjs','server.cjs','tls-server.cjs','repo-path.cjs','recovery-verifier.cjs','revocation-verifier.cjs','lifecycle-verifier.cjs','service-config.cjs','service-preflight.cjs','start-test-service.cjs','provision-test-service.cjs','render-handler.cjs','start-render-test.cjs','phone-proof.cjs'];
 const shared=['recovery-code.cjs','recovery-setup-session.cjs','additional-phone-proof.cjs'];
 function buildServicePackage(destination){
   if(!path.isAbsolute(destination)||fs.existsSync(destination))throw Error('A new absolute output directory is required');
