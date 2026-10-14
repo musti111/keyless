@@ -1,3 +1,4 @@
+import HostedTestConnectionScreen from './HostedTestConnectionScreen';
 import RecoveryReplacementScreen from './RecoveryReplacementScreen';
 import AdditionalPhoneScreen from './AdditionalPhoneScreen';
 import RecoverySetupScreen from './RecoverySetupScreen';
@@ -15,6 +16,7 @@ export default function PhoneEnrollmentSetupScreen({onClose}:{onClose:()=>void})
   const [proof,setProof]=useState('');
   const [busy,setBusy]=useState(false);
   const [scanning,setScanning]=useState(false);
+  const [hosted,setHosted]=useState(false);
   const [adding,setAdding]=useState(false);
   const [replacing,setReplacing]=useState(false);
   const [recovering,setRecovering]=useState(false);
@@ -27,6 +29,7 @@ export default function PhoneEnrollmentSetupScreen({onClose}:{onClose:()=>void})
     catch {if(alive.current)setError('This request could not be verified. Close setup and get a fresh request from your trusted computer.');}
     finally {if(alive.current)setBusy(false);}
   }
+  if(hosted)return <HostedTestConnectionScreen onClose={close}/>;
   if(adding)return <AdditionalPhoneScreen onClose={close}/>;
   if(replacing)return <RecoveryReplacementScreen onClose={close}/>;
   if(recovering)return <RecoverySetupScreen onClose={close}/>;
@@ -43,6 +46,7 @@ export default function PhoneEnrollmentSetupScreen({onClose}:{onClose:()=>void})
     <Text style={styles.body}>{proof
       ? 'Your phone signed this setup request. Copy the response below to the local Keyless setup terminal. Enrollment is not complete until the computer finishes its checks.'
       : 'Scan the setup QR from your computer, or paste its signed request below. Keyless will verify it before asking you to approve.'}</Text>
+    {!proof&&!request?<TouchableOpacity style={styles.button} disabled={opening.current} onPress={()=>setHosted(true)} accessibilityRole="button"><Text style={styles.buttonText}>Hosted test connection</Text></TouchableOpacity>:null}
     {!proof&&!request?<TouchableOpacity style={styles.button} disabled={opening.current} onPress={()=>setAdding(true)}><Text style={styles.buttonText}>Add another phone</Text></TouchableOpacity>:null}
     {!proof&&!request?<TouchableOpacity style={styles.button} disabled={opening.current} onPress={()=>setRecovering(true)} accessibilityRole="button"><Text style={styles.buttonText}>Set up recovery</Text></TouchableOpacity>:null}
     {!proof&&!request?<TouchableOpacity style={styles.button} disabled={opening.current} onPress={()=>setReplacing(true)} accessibilityRole="button"><Text style={styles.buttonText}>Recover onto this phone</Text></TouchableOpacity>:null}

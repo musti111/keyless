@@ -1,0 +1,34 @@
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity } from 'react-native';
+import { checkHostedTestHealth } from '../api/hostedTestHealth';
+
+export default function HostedTestConnectionScreen({ onClose }: { onClose: () => void }) {
+  const [phase, setPhase] = useState<'ready' | 'checking' | 'success' | 'failed'>('ready');
+  const alive = useRef(true), request = useRef<AbortController | null>(null);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; request.current?.abort(); }; }, []);
+  function close() { alive.current = false; request.current?.abort(); onClose(); }
+  async function check() {
+    if (request.current) return;
+    const controller = new AbortController(); request.current = controller; setPhase('checking');
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try { await checkHostedTestHealth(controller.signal); if (alive.current) setPhase('success'); }
+    catch { if (alive.current) setPhase('failed'); }
+    finally { clearTimeout(timeout); request.current = null; }
+  }
+  return <ScrollView style={styles.page} contentContainerStyle={styles.content}>
+    <Text style={styles.label}>HOSTED TEST</Text>
+    <Text accessibilityRole="header" style={styles.heading}>Check connection</Text>
+    <Text style={styles.body}>Check whether this iPhone can reach the Keyless test server over HTTPS.</Text>
+    <Text selectable style={styles.address}>keyless-authority-test.onrender.com</Text>
+    <Text style={styles.body}>This check does not sign you in, enroll your phone or change your account.</Text>
+    <Text accessibilityLiveRegion="polite" style={styles.result}>
+      {phase === 'checking' ? 'Connecting…' : phase === 'success' ? 'Connected to the test server. Phone approval has not been tested yet.' : phase === 'failed' ? 'Could not confirm the connection. Check your internet connection and try again.' : 'Ready to test.'}
+    </Text>
+    {phase === 'checking' && <ActivityIndicator accessibilityLabel="Checking connection" />}
+    <TouchableOpacity accessibilityRole="button" disabled={phase === 'checking'} accessibilityState={{ disabled: phase === 'checking' }} onPress={() => void check()} style={[styles.button, phase === 'checking' && styles.disabled]}>
+      <Text style={styles.buttonText}>{phase === 'checking' ? 'Checking…' : 'Check connection'}</Text>
+    </TouchableOpacity>
+    <TouchableOpacity accessibilityRole="button" onPress={close} style={styles.close}><Text style={styles.body}>Close</Text></TouchableOpacity>
+  </ScrollView>;
+}
+const styles = StyleSheet.create({ page: { flex: 1, backgroundColor: '#F7F7FA' }, content: { padding: 28, paddingTop: 64, paddingBottom: 48 }, label: { fontSize: 15, color: '#555' }, heading: { marginTop: 16, fontSize: 32, fontWeight: '700', color: '#111' }, body: { marginTop: 20, fontSize: 18, lineHeight: 27, color: '#444' }, address: { marginTop: 24, fontSize: 17, color: '#111' }, result: { marginTop: 28, fontSize: 19, lineHeight: 28, color: '#111' }, button: { marginTop: 28, padding: 20, borderRadius: 18, backgroundColor: '#111', alignItems: 'center' }, buttonText: { color: '#FFF', fontSize: 18, fontWeight: '600' }, disabled: { opacity: 0.45 }, close: { padding: 20, alignItems: 'center' } });
