@@ -12,7 +12,7 @@ function fixture(){
 }
 test('private-test package contains only allowlisted runtime code and loads outside repo',()=>{
  const f=fixture(),destination=path.join(f.root,'package');const result=buildServicePackage(destination);
- assert.equal(result.files,18);const manifest=JSON.parse(fs.readFileSync(path.join(destination,'manifest.json')));
+ assert.equal(result.files,19);const manifest=JSON.parse(fs.readFileSync(path.join(destination,'manifest.json')));
  for(const item of manifest.files){assert(!/\.pem$|\.sqlite$|\.env|node_modules/.test(item.path));assert.equal(p.hash(fs.readFileSync(path.join(destination,item.path))),item.sha256);}
  const env={...process.env};delete env.KEYLESS_TEST_REPO;
  const run=spawnSync(process.execPath,[path.join(destination,'tools/rollback-authority/service-preflight.cjs'),f.configFile,f.keyFile,f.databaseFile],{cwd:f.root,env,encoding:'utf8'});
