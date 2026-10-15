@@ -124,6 +124,26 @@ function openAuthority(filename, signingKey) {
     } catch (error) { if (db.isTransaction) db.exec('ROLLBACK'); throw error; }
     return result;
   }
-  return { handle, close: () => db.close() };
+  function authorizePhone(scope, publicKey) {
+    p.id(scope);
+    if(typeof publicKey!=='string'||Buffer.from(publicKey,'base64').length!==32||Buffer.from(publicKey,'base64').toString('base64')!==publicKey)throw Error('Invalid phone key');
+    // One SQLite read obtains state and policy together. Never uses a caller's
+    // restored trust file, cached state or the diagnostic allowlist.
+    const row=db.prepare('SELECT state,policy FROM anchors WHERE scope=?').get(scope);
+    if(!row||typeof row.policy!=='string')throw Error('Missing account policy');
+    const state=JSON.parse(row.state),policy=JSON.parse(row.policy);
+    if(state.scope!==scope||state.phase!=='active'||!Number.isSafeInteger(state.generation)||state.generation<0||typeof policy.document!=='string'||Buffer.byteLength(policy.document)>1048576||p.hash(policy.document)!==state.revision)throw Error('Account trust unavailable');
+    p.revision(state.revision);
+    const doc=JSON.parse(policy.document);
+    if(doc.version!==1||!Array.isArray(doc.credentials)||(doc.revoked!==undefined&&!Array.isArray(doc.revoked)))throw Error('Malformed trust');
+    const valid=record=>record&&typeof record.credentialId==='string'&&record.credentialId.length>0&&typeof record.publicKey==='string'&&Buffer.from(record.publicKey,'base64').length===32&&Buffer.from(record.publicKey,'base64').toString('base64')===record.publicKey;
+    if(!doc.credentials.every(valid)||!(doc.revoked||[]).every(valid))throw Error('Malformed phone record');
+    const matches=doc.credentials.filter(record=>record.publicKey===publicKey);
+    if(matches.length!==1)throw Error('Phone not uniquely enrolled');
+    const phone=matches[0];
+    if(doc.credentials.filter(record=>record.credentialId===phone.credentialId).length!==1||(doc.revoked||[]).some(record=>record.publicKey===publicKey||record.credentialId===phone.credentialId))throw Error('Phone revoked or ambiguous');
+    return {scope,credentialId:phone.credentialId,publicKey,generation:state.generation,revision:state.revision};
+  }
+  return { handle, authorizePhone, close: () => db.close() };
 }
 module.exports = { initializeFixture, openAuthority };
