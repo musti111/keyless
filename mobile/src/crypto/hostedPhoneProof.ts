@@ -6,9 +6,9 @@ import { fromByteArray, toByteArray } from 'base64-js';
 
 // Public pins from the independently checked disposable deployment, not a QR.
 const ENDPOINT = 'https://keyless-authority-test.onrender.com/phone-proof';
-const AUDIENCE = 'fixture:6ab9f23b-ad82-44bc-bc73-4432200a5a6d';
-const SCOPE = 'fixture:25e3f0e0-7e05-4509-943b-7afcb4573f19';
-const SERVER_KEY = 'XIHWwzdtrkd0v6FDizhAWcPpIazFCChvXAYehIb+Xqo=';
+const AUDIENCE = 'fixture:a09b0e2b-e04f-4ccb-a206-3803b9737a39';
+const SCOPE = 'fixture:fab35dd0-7321-46e5-8b0e-f3ebb103faf1';
+const SERVER_KEY = 'Q4YSGEjzxl74/OjjRbcezhP4S2J4H9TNncjxZPcXhFU=';
 function exact(value: any, keys: string) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== keys.split(',').sort().join(',')) throw Error('Invalid response');
 }

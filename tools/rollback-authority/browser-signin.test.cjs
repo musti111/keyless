@@ -2,14 +2,14 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),c=require('node:crypto'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),{createRequire}=require('node:module');
 const local=createRequire(path.join(process.env.KEYLESS_TEST_REPO || require('./repo-path.cjs'),'mobile/package.json')),ts=local('typescript'),nacl=local('tweetnacl'),b64=local('base64-js');
 const {createBrowserSignin,browserSigninHandler}=require('./browser-signin.cjs');
-const audience='fixture:6ab9f23b-ad82-44bc-bc73-4432200a5a6d',scope='fixture:25e3f0e0-7e05-4509-943b-7afcb4573f19',hostname='keyless-authority-test.onrender.com';
+const audience='fixture:a09b0e2b-e04f-4ccb-a206-3803b9737a39',scope='fixture:fab35dd0-7321-46e5-8b0e-f3ebb103faf1',hostname='keyless-authority-test.onrender.com';
 function setup(options={}){
  const service=c.generateKeyPairSync('ed25519'),phone=nacl.sign.keyPair(),events=[],controller=new AbortController();let secretBytes,clock=Date.now(),submissions=0;
  const proof=createBrowserSignin({key:service.privateKey,hostname,audience,scope,phonePublicKey:b64.fromByteArray(phone.publicKey),now:()=>clock});
  const browser=proof.start();
  const values={keyless_public_key:b64.fromByteArray(phone.publicKey),keyless_private_key:b64.fromByteArray(phone.secretKey),keyless_credential_id:'test-phone'};
  let source=fs.readFileSync(path.join(__dirname,'../../mobile/src/crypto/hostedBrowserSignin.ts'),'utf8');
- source=source.replace('XIHWwzdtrkd0v6FDizhAWcPpIazFCChvXAYehIb+Xqo=',Buffer.from(service.publicKey.export({format:'jwk'}).x,'base64url').toString('base64'));
+ source=source.replace('Q4YSGEjzxl74/OjjRbcezhP4S2J4H9TNncjxZPcXhFU=',Buffer.from(service.publicKey.export({format:'jwk'}).x,'base64url').toString('base64'));
  const exports={};
  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{exports,TextEncoder,Uint8Array,AbortController,Date:class extends Date{static now(){return clock;}},fetch:async(url,init)=>{
   assert.equal(init.credentials,'omit');assert.equal(init.redirect,'error');assert.equal(init.headers.Authorization,undefined);
