@@ -5,7 +5,7 @@ const {createPhoneProof,phoneProofHandler}=require('./phone-proof.cjs');
 const audience='fixture:a09b0e2b-e04f-4ccb-a206-3803b9737a39',scope='fixture:fab35dd0-7321-46e5-8b0e-f3ebb103faf1',hostname='keyless-authority-test.onrender.com';
 function setup(options={}){
  const service=c.generateKeyPairSync('ed25519'),phone=nacl.sign.keyPair(),events=[],controller=new AbortController();let secretBytes,clock=Date.now(),submissions=0;
- const proof=createPhoneProof({key:service.privateKey,hostname,audience,scope,now:()=>clock});
+ const proof=createPhoneProof({key:service.privateKey,hostname,audience,scope,now:()=>clock+(options.serverClockOffset||0)});
  const values={keyless_public_key:b64.fromByteArray(phone.publicKey),keyless_private_key:b64.fromByteArray(phone.secretKey),keyless_credential_id:'test-phone'};
  let source=fs.readFileSync(path.join(__dirname,'../../mobile/src/crypto/hostedPhoneProof.ts'),'utf8');
  source=source.replace('Q4YSGEjzxl74/OjjRbcezhP4S2J4H9TNncjxZPcXhFU=',Buffer.from(service.publicKey.export({format:'jwk'}).x,'base64url').toString('base64'));
@@ -44,3 +44,8 @@ test('HTTP guard rejects browser origin and malformed body before processing',as
   let status;await handler(req,{setHeader(){},writeHead:n=>status=n,end(){}});assert(status>=400);
  }
 });
+
+test('valid signed challenge tolerates 148ms server clock lead',async()=>{const x=setup({serverClockOffset:148});await x.run();assert.equal(x.submissions(),1);});
+test('valid signed challenge tolerates one second server clock lag',async()=>{const x=setup({serverClockOffset:-1000});await x.run();assert.equal(x.submissions(),1);});
+test('server clock lead above five seconds is rejected before private access',async()=>{const x=setup({serverClockOffset:5001});await assert.rejects(x.run());assert(!x.events.includes('biometric'));assert(!x.events.includes('keyless_private_key'));assert.equal(x.submissions(),0);});
+test('clock tolerance never extends the original local approval deadline',async()=>{const x=setup({serverClockOffset:4000,expire:true});await assert.rejects(x.run());assert(!x.events.includes('keyless_private_key'));assert.equal(x.submissions(),0);});

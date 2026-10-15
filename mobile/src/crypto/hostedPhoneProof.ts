@@ -46,7 +46,9 @@ export async function runHostedPhoneProof(signal: AbortSignal): Promise<void> {
     const clientNonce = Array.from(Crypto.getRandomBytes(32), byte=>byte.toString(16).padStart(2,'0')).join('');
     const envelope = await post('/challenge',{publicKey,clientNonce},signal), challenge = unseal(envelope);
     exact(challenge,'type,purpose,audience,scope,endpoint,challengeId,clientNonce,publicKey,expiresAt');
-    if (challenge.type!=='keyless-phone-proof-challenge-v1' || challenge.purpose!=='diagnostic-only' || challenge.audience!==AUDIENCE || challenge.scope!==SCOPE || challenge.endpoint!==ENDPOINT || challenge.clientNonce!==clientNonce || challenge.publicKey!==publicKey || typeof challenge.challengeId!=='string' || !/^[a-f0-9-]{36}$/.test(challenge.challengeId) || !Number.isSafeInteger(challenge.expiresAt) || challenge.expiresAt>Date.now()+60000) throw Error('Wrong challenge');
+    if (challenge.type!=='keyless-phone-proof-challenge-v1' || challenge.purpose!=='diagnostic-only' || challenge.audience!==AUDIENCE || challenge.scope!==SCOPE || challenge.endpoint!==ENDPOINT || challenge.clientNonce!==clientNonce || challenge.publicKey!==publicKey || typeof challenge.challengeId!=='string' || !/^[a-f0-9-]{36}$/.test(challenge.challengeId) || !Number.isSafeInteger(challenge.expiresAt) || challenge.expiresAt>Date.now()+65000) throw Error('Wrong challenge');
+    // Permit at most five seconds of server clock lead. The original local
+    // 60-second deadline still caps approval time; the server also enforces expiry.
     expiresAt=Math.min(expiresAt,challenge.expiresAt);check();
     if (!await LocalAuthentication.hasHardwareAsync() || !await LocalAuthentication.isEnrolledAsync()) throw Error('Biometrics required');
     check();

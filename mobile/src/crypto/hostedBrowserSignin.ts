@@ -47,7 +47,9 @@ export async function runHostedBrowserSignin(code: string, signal: AbortSignal):
     const clientNonce = Array.from(Crypto.getRandomBytes(32), byte=>byte.toString(16).padStart(2,'0')).join('');
     const envelope = await post('/challenge',{publicKey,clientNonce,code},signal), challenge = unseal(envelope);
     exact(challenge,'type,purpose,audience,scope,endpoint,challengeId,clientNonce,publicKey,code,browserBinding,expiresAt');
-    if (challenge.code!==code || typeof challenge.browserBinding!=='string' || !/^[a-f0-9]{64}$/.test(challenge.browserBinding) || challenge.type!=='keyless-browser-test-challenge-v1' || challenge.purpose!=='disposable-browser-signin' || challenge.audience!==AUDIENCE || challenge.scope!==SCOPE || challenge.endpoint!==ENDPOINT || challenge.clientNonce!==clientNonce || challenge.publicKey!==publicKey || typeof challenge.challengeId!=='string' || !/^[a-f0-9-]{36}$/.test(challenge.challengeId) || !Number.isSafeInteger(challenge.expiresAt) || challenge.expiresAt>Date.now()+60000) throw Error('Wrong challenge');
+    if (challenge.code!==code || typeof challenge.browserBinding!=='string' || !/^[a-f0-9]{64}$/.test(challenge.browserBinding) || challenge.type!=='keyless-browser-test-challenge-v1' || challenge.purpose!=='disposable-browser-signin' || challenge.audience!==AUDIENCE || challenge.scope!==SCOPE || challenge.endpoint!==ENDPOINT || challenge.clientNonce!==clientNonce || challenge.publicKey!==publicKey || typeof challenge.challengeId!=='string' || !/^[a-f0-9-]{36}$/.test(challenge.challengeId) || !Number.isSafeInteger(challenge.expiresAt) || challenge.expiresAt>Date.now()+65000) throw Error('Wrong challenge');
+    // Permit at most five seconds of server clock lead. The original local
+    // 60-second deadline still caps approval time; the server also enforces expiry.
     expiresAt=Math.min(expiresAt,challenge.expiresAt);check();
     if (!await LocalAuthentication.hasHardwareAsync() || !await LocalAuthentication.isEnrolledAsync()) throw Error('Biometrics required');
     check();
