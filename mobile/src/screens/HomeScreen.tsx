@@ -52,6 +52,14 @@ export default function HomeScreen({
   onReviewSignIn,
   onRevokeComputer,
 }: Props) {
+  const [computerDetails, setComputerDetails] = useState(false);
+  function showSettings() {
+    Alert.alert('Keyless settings', 'Manage your phone and account setup.', [
+      ...(onReviewPhoneSetup ? [{text:'Phones & recovery',onPress:onReviewPhoneSetup}] : []),
+      {text:'Phone details',onPress:()=>void showPhoneFingerprint()},
+      {text:'Close',style:'cancel' as const},
+    ]);
+  }
   async function showPhoneFingerprint() {
     try {
       // Read only the public identity stored on this phone, never an API key.
@@ -196,7 +204,7 @@ export default function HomeScreen({
                 styles.headerSubtitle
               }
             >
-              Your secure identity
+              Approve sign-ins from your phone
             </Text>
           </View>
 
@@ -204,15 +212,15 @@ export default function HomeScreen({
             style={
               styles.profileButton
             }
-            onPress={showPhoneFingerprint}
-            accessibilityLabel="Show phone identity"
+            onPress={showSettings}
+            accessibilityLabel="Open Keyless settings" accessibilityRole="button"
           >
             <Text
               style={
                 styles.profileText
               }
             >
-              M
+              •••
             </Text>
           </TouchableOpacity>
         </View>
@@ -254,7 +262,7 @@ export default function HomeScreen({
                 styles.identityTitle
               }
             >
-              Your phone identity
+              Your key stays here
             </Text>
 
             <Text
@@ -262,8 +270,7 @@ export default function HomeScreen({
                 styles.identitySubtitle
               }
             >
-              Your credential is
-              protected on this phone.
+              Review each sign-in before you approve.
             </Text>
           </View>
 
@@ -283,7 +290,7 @@ export default function HomeScreen({
                 styles.statusText
               }
             >
-              On this phone
+              Saved
             </Text>
           </View>
         </View>
@@ -515,7 +522,7 @@ export default function HomeScreen({
               styles.sectionTitle
             }
           >
-            Trusted computers
+            Your computers
           </Text>
 
           <Text
@@ -523,8 +530,7 @@ export default function HomeScreen({
               styles.sectionSubtitle
             }
           >
-            Computers connected to your
-            Keyless identity.
+            Manage the computers you’ve paired.
           </Text>
         </View>
 
@@ -594,6 +600,8 @@ export default function HomeScreen({
               style={styles.divider}
             />
 
+            <TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:computerDetails}} onPress={()=>setComputerDetails(!computerDetails)} style={{paddingVertical:12}}><Text style={{fontSize:15,color:'#44444C'}}>{computerDetails?'Hide computer details':'Manage computer ›'}</Text></TouchableOpacity>
+            {computerDetails ? <>
             <Text
               style={
                 styles.deviceLabel
@@ -640,10 +648,11 @@ export default function HomeScreen({
                     styles.revokeButtonText
                   }
                 >
-                  Revoke computer
+                  Remove computer access
                 </Text>
               )}
             </TouchableOpacity>
+            </> : null}
           </View>
         ) : (
           <View

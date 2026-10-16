@@ -3,7 +3,7 @@ import RecoveryReplacementScreen from './RecoveryReplacementScreen';
 import AdditionalPhoneScreen from './AdditionalPhoneScreen';
 import RecoverySetupScreen from './RecoverySetupScreen';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { SafeAreaView, View, ScrollView, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import EnrollmentRequestScreen, { EnrollmentDisplayRequest } from './EnrollmentRequestScreen';
 import { createEnrollmentReview } from '../crypto/enrollment-review';
 import EnrollmentScannerScreen from './EnrollmentScannerScreen';
@@ -15,6 +15,7 @@ export default function PhoneEnrollmentSetupScreen({onClose}:{onClose:()=>void})
   const [request,setRequest]=useState<EnrollmentDisplayRequest|null>(null);
   const [proof,setProof]=useState('');
   const [busy,setBusy]=useState(false);
+  const [manual,setManual]=useState(false), [tools,setTools]=useState(false);
   const [scanning,setScanning]=useState(false);
   const [hosted,setHosted]=useState(false);
   const [adding,setAdding]=useState(false);
@@ -41,27 +42,44 @@ export default function PhoneEnrollmentSetupScreen({onClose}:{onClose:()=>void})
   }
   if(request&&!proof)return <EnrollmentRequestScreen key={request.transactionId} request={request}
     stage={busy?'approving':'review'} onApprove={approve} onCancel={close} onDone={close}/>;
-  return <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-    <Text style={styles.heading} accessibilityRole="header">{proof?'Phone approval ready':'Review phone setup'}</Text>
+  return <SafeAreaView style={styles.page}><ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <TouchableOpacity style={styles.back} onPress={close} accessibilityRole="button"><Text style={styles.link}>← Back</Text></TouchableOpacity>
+    <Text style={styles.heading} accessibilityRole="header">{proof?'Finish on your computer':'Set up Keyless'}</Text>
     <Text style={styles.body}>{proof
-      ? 'Your phone signed this setup request. Copy the response below to the local Keyless setup terminal. Enrollment is not complete until the computer finishes its checks.'
-      : 'Scan the setup QR from your computer, or paste its signed request below. Keyless will verify it before asking you to approve.'}</Text>
-    {!proof&&!request?<TouchableOpacity style={styles.button} disabled={opening.current} onPress={()=>setHosted(true)} accessibilityRole="button"><Text style={styles.buttonText}>Hosted test connection</Text></TouchableOpacity>:null}
-    {!proof&&!request?<TouchableOpacity style={styles.button} disabled={opening.current} onPress={()=>setAdding(true)}><Text style={styles.buttonText}>Add another phone</Text></TouchableOpacity>:null}
-    {!proof&&!request?<TouchableOpacity style={styles.button} disabled={opening.current} onPress={()=>setRecovering(true)} accessibilityRole="button"><Text style={styles.buttonText}>Set up recovery</Text></TouchableOpacity>:null}
-    {!proof&&!request?<TouchableOpacity style={styles.button} disabled={opening.current} onPress={()=>setReplacing(true)} accessibilityRole="button"><Text style={styles.buttonText}>Recover onto this phone</Text></TouchableOpacity>:null}
-    {!proof ? <TouchableOpacity style={[styles.button,opening.current&&styles.disabled]} disabled={opening.current} onPress={()=>setScanning(true)} accessibilityRole="button"><Text style={styles.buttonText}>Scan setup QR</Text></TouchableOpacity>:null}
-    {proof ? <TextInput style={styles.input} value={proof} multiline editable={false} selectTextOnFocus accessibilityLabel="Signed phone setup response"/>
-      : <TextInput style={styles.input} value={text} onChangeText={setText} multiline maxLength={4097} editable={!opening.current}
-        autoCorrect={false} autoCapitalize="none" accessibilityLabel="Signed computer setup request"/>}
-    {error?<Text style={styles.error} accessibilityRole="alert">{error}</Text>:null}
-    {!proof ? <TouchableOpacity style={[styles.button,(opening.current||!text.trim())&&styles.disabled]}
-      disabled={opening.current||!text.trim()} onPress={()=>void open()} accessibilityRole="button"><Text style={styles.buttonText}>{busy?'Checking…':'Review setup'}</Text></TouchableOpacity>:null}
-    <TouchableOpacity style={styles.close} onPress={close} accessibilityRole="button"><Text>{proof?'Close':'Cancel setup'}</Text></TouchableOpacity>
-  </ScrollView>;
+      ? 'Your phone has approved the request. Copy this response to the Keyless setup window on your computer to finish. Setup is not complete yet.'
+      : 'Open Keyless setup on your computer, then scan the QR code shown there.'}</Text>
+    {proof ? <TextInput style={styles.input} value={proof} multiline editable={false} selectTextOnFocus accessibilityLabel="Phone setup response"/> : <>
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Connect this phone</Text>
+        <Text style={styles.hint}>1. Open setup on your computer.{'\n'}2. Scan its QR code.{'\n'}3. Review the details before approving.</Text>
+        <TouchableOpacity style={[styles.button,opening.current&&styles.disabled]} disabled={opening.current} onPress={()=>setScanning(true)} accessibilityRole="button"><Text style={styles.buttonText}>Scan QR code</Text></TouchableOpacity>
+        <TouchableOpacity style={styles.secondary} disabled={opening.current} onPress={()=>setManual(!manual)} accessibilityRole="button" accessibilityState={{expanded:manual}}><Text style={styles.link}>{manual?'Hide manual entry':'Can’t scan? Enter manually'}</Text></TouchableOpacity>
+        {manual ? <>
+          <Text style={styles.hint}>Paste the full setup request from your computer here. This is the request text, not a terminal command or recovery code.</Text>
+          <TextInput style={styles.input} value={text} onChangeText={setText} multiline maxLength={4097} editable={!opening.current} placeholder="Paste setup request" autoCorrect={false} autoCapitalize="none" accessibilityLabel="Setup request from computer"/>
+          <TouchableOpacity style={[styles.button,(opening.current||!text.trim())&&styles.disabled]} disabled={opening.current||!text.trim()} onPress={()=>void open()} accessibilityRole="button"><Text style={styles.buttonText}>{busy?'Checking request…':'Review request'}</Text></TouchableOpacity>
+        </> : null}
+      </View>
+      {error?<Text style={styles.error} accessibilityRole="alert">{error}</Text>:null}
+      <Text style={styles.section} accessibilityRole="header">Phones & recovery</Text>
+      <View style={styles.card}>
+        <TouchableOpacity style={styles.row} disabled={opening.current} onPress={()=>setAdding(true)} accessibilityRole="button"><Text style={styles.cardTitle}>Add another phone ›</Text><Text style={styles.hint}>Approve an additional phone for your account.</Text></TouchableOpacity>
+        <TouchableOpacity style={styles.row} disabled={opening.current} onPress={()=>setRecovering(true)} accessibilityRole="button"><Text style={styles.cardTitle}>Set up recovery ›</Text><Text style={styles.hint}>Prepare a way back in if you lose your phone.</Text></TouchableOpacity>
+        <TouchableOpacity style={styles.row} disabled={opening.current} onPress={()=>setReplacing(true)} accessibilityRole="button"><Text style={styles.cardTitle}>Recover access ›</Text><Text style={styles.hint}>Use recovery to move access to this phone.</Text></TouchableOpacity>
+      </View>
+      <TouchableOpacity style={styles.secondary} onPress={()=>setTools(!tools)} accessibilityRole="button" accessibilityState={{expanded:tools}}><Text style={styles.link}>{tools?'Hide test tools':'Test tools'}</Text></TouchableOpacity>
+      {tools?<View style={styles.card}><Text style={styles.hint}>Connection and approval checks for the disposable test account.</Text><TouchableOpacity style={styles.secondary} disabled={opening.current} onPress={()=>setHosted(true)} accessibilityRole="button"><Text style={styles.link}>Open hosted tests ›</Text></TouchableOpacity></View>:null}
+    </>}
+    <TouchableOpacity style={styles.close} onPress={close} accessibilityRole="button"><Text style={styles.link}>{proof?'Done':'Back to home'}</Text></TouchableOpacity>
+  </ScrollView></SafeAreaView>;
 }
-const styles=StyleSheet.create({page:{flex:1,backgroundColor:'#F7F7FA'},content:{padding:28,paddingTop:64,paddingBottom:48},
- heading:{fontSize:32,fontWeight:'700',color:'#111111'},body:{fontSize:17,lineHeight:25,color:'#66666F',marginTop:20},
- input:{minHeight:200,marginTop:24,padding:16,borderWidth:1,borderColor:'#DDDDDD',borderRadius:18,backgroundColor:'#FFFFFF',textAlignVertical:'top'},
- button:{padding:18,backgroundColor:'#111111',borderRadius:18,alignItems:'center',marginTop:24},buttonText:{color:'#FFFFFF',fontSize:17,fontWeight:'600'},
- close:{padding:24,alignItems:'center'},disabled:{opacity:0.45},error:{color:'#B42318',marginTop:16,fontSize:16}});
+const styles=StyleSheet.create({
+ page:{flex:1,backgroundColor:'#F7F7FA'},content:{padding:24,paddingBottom:36},back:{paddingVertical:12,alignSelf:'flex-start'},
+ heading:{fontSize:32,fontWeight:'700',color:'#111',marginTop:12},body:{fontSize:17,lineHeight:25,color:'#66666F',marginTop:14},
+ card:{backgroundColor:'#FFF',borderWidth:1,borderColor:'#E2E2E7',borderRadius:22,padding:20,marginTop:20},
+ cardTitle:{fontSize:18,fontWeight:'600',color:'#111'},hint:{fontSize:15,lineHeight:23,color:'#66666F',marginTop:8},
+ section:{fontSize:21,fontWeight:'700',color:'#111',marginTop:28},row:{paddingVertical:14},
+ input:{minHeight:150,marginTop:16,padding:16,borderWidth:1,borderColor:'#DDD',borderRadius:16,backgroundColor:'#FFF',textAlignVertical:'top'},
+ button:{padding:18,backgroundColor:'#111',borderRadius:16,alignItems:'center',marginTop:20},buttonText:{color:'#FFF',fontSize:17,fontWeight:'600'},
+ secondary:{paddingVertical:16,alignItems:'center'},link:{fontSize:16,color:'#44444C'},close:{padding:24,alignItems:'center'},disabled:{opacity:0.45},error:{color:'#B42318',marginTop:16,fontSize:16}
+});
