@@ -1,8 +1,10 @@
+import { useEffect, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 
 import {
   ActivityIndicator,
   SafeAreaView,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -32,6 +34,11 @@ export default function SignInRequestScreen({
   onDeny,
   onBack,
 }: Props) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
+  const expired = !Number.isFinite(request.expiresAt) || now >= request.expiresAt || request.status !== 'pending';
+  const remaining = Math.max(0, Math.ceil((request.expiresAt - now) / 1000));
+  const unavailable = approving || expired;
   const appInitial =
     request.appName
       .trim()
@@ -49,7 +56,7 @@ export default function SignInRequestScreen({
     >
       <StatusBar style="dark" />
 
-      <View style={styles.content}>
+      <ScrollView contentContainerStyle={styles.content}>
         {/* BACK */}
 
         <TouchableOpacity
@@ -164,7 +171,7 @@ export default function SignInRequestScreen({
                   <View style={styles.pendingDot} />
 
                   <Text style={styles.pendingText}>
-                    Waiting for approval
+                    {expired ? 'Request expired or closed' : approving ? 'Confirming approval…' : `Expires in ${remaining}s`}
                   </Text>
                 </View>
               </View>
@@ -201,11 +208,13 @@ export default function SignInRequestScreen({
             style={[
               styles.approveButton,
 
-              approving &&
+              unavailable &&
                 styles.disabledButton,
             ]}
-            onPress={onApprove}
-            disabled={approving}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: unavailable, busy: approving }}
+            onPress={() => { if (!unavailable && Date.now() < request.expiresAt) onApprove(); }}
+            disabled={unavailable}
           >
             {approving ? (
               <ActivityIndicator
@@ -217,20 +226,21 @@ export default function SignInRequestScreen({
                   styles.approveButtonText
                 }
               >
-                Verify and approve
+                {expired ? 'Start a new sign-in on your computer' : 'Verify and approve'}
               </Text>
             )}
           </TouchableOpacity>
 
           <TouchableOpacity
             style={styles.denyButton}
-            onPress={onDeny}
+            accessibilityRole="button"
+            onPress={expired ? onBack : onDeny}
             disabled={approving}
           >
             <Text
               style={styles.denyButtonText}
             >
-              Deny request
+              {expired ? 'Back to sign-in requests' : 'Deny request'}
             </Text>
           </TouchableOpacity>
 
@@ -240,7 +250,7 @@ export default function SignInRequestScreen({
             data, or private key.
           </Text>
         </View>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -253,7 +263,7 @@ const styles =
     },
 
     content: {
-      flex: 1,
+      flexGrow: 1,
       paddingHorizontal: 28,
       paddingTop: 30,
       paddingBottom: 28,
@@ -269,7 +279,7 @@ const styles =
     },
 
     hero: {
-      flex: 1,
+      marginVertical: 24,
       justifyContent: 'center',
     },
 
@@ -424,7 +434,8 @@ const styles =
     },
 
     approveButton: {
-      height: 58,
+      minHeight: 58,
+      padding: 14,
       borderRadius: 18,
       backgroundColor: '#111111',
       alignItems: 'center',
@@ -432,13 +443,15 @@ const styles =
     },
 
     approveButtonText: {
+      textAlign: 'center',
       color: '#FFFFFF',
       fontSize: 16,
       fontWeight: '600',
     },
 
     denyButton: {
-      height: 54,
+      minHeight: 54,
+      padding: 14,
       borderRadius: 17,
       backgroundColor: '#FFFFFF',
       borderWidth: 1,

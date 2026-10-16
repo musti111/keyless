@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   Alert,
   SafeAreaView,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -92,14 +93,19 @@ export default function HomeScreen({
   ] =
     useState(true);
 
+  const [requestError, setRequestError] = useState(false);
+
   // --------------------------------------------------
   // CHECK FOR PENDING SIGN-IN REQUESTS
   // --------------------------------------------------
 
   useEffect(() => {
     let active = true;
+    let inFlight = false;
 
     async function checkPendingRequests() {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const identity =
           await getKeylessIdentity();
@@ -125,19 +131,20 @@ export default function HomeScreen({
         }
 
         const latestRequest =
-          requests.length > 0
-            ? requests[0]
-            : null;
+          requests.find(item => item.status === 'pending' && item.expiresAt > Date.now()) ?? null;
+
+        setRequestError(false);
 
         setPendingAuth(
           latestRequest
         );
       } catch (error) {
-        console.warn(
-          'Could not check pending sign-in requests:',
-          error
-        );
+        if (active) {
+          setPendingAuth(null);
+          setRequestError(true);
+        }
       } finally {
+        inFlight = false;
         if (active) {
           setCheckingRequests(
             false
@@ -169,8 +176,8 @@ export default function HomeScreen({
     >
       <StatusBar style="dark" />
 
-      <View
-        style={styles.content}
+      <ScrollView
+        contentContainerStyle={styles.content}
       >
         {/* HEADER */}
 
@@ -247,7 +254,7 @@ export default function HomeScreen({
                 styles.identityTitle
               }
             >
-              Ready to sign in
+              Your phone identity
             </Text>
 
             <Text
@@ -276,7 +283,7 @@ export default function HomeScreen({
                 styles.statusText
               }
             >
-              Active
+              On this phone
             </Text>
           </View>
         </View>
@@ -325,6 +332,13 @@ export default function HomeScreen({
             >
               Checking for requests...
             </Text>
+          </View>
+        ) : requestError ? (
+          <View style={styles.noRequestCard} accessibilityLiveRegion="polite">
+            <View style={styles.noRequestContent}>
+              <Text style={styles.noRequestTitle}>Couldn’t check for sign-ins</Text>
+              <Text style={styles.noRequestText}>Keep Keyless running on your computer and connect this phone to the same Wi-Fi. We’ll check again automatically.</Text>
+            </View>
           </View>
         ) : pendingAuth ? (
           <View
@@ -483,8 +497,7 @@ export default function HomeScreen({
                   styles.noRequestText
                 }
               >
-                New sign-in requests
-                will appear here.
+                Start a sign-in on your computer. Return here to review the website and approve it.
               </Text>
             </View>
           </View>
@@ -558,7 +571,7 @@ export default function HomeScreen({
                     styles.connectedText
                   }
                 >
-                  Connected
+                  Paired with this phone
                 </Text>
               </View>
 
@@ -727,7 +740,7 @@ export default function HomeScreen({
             ›
           </Text>
         </TouchableOpacity>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -740,7 +753,7 @@ const styles =
     },
 
     content: {
-      flex: 1,
+      flexGrow: 1,
       paddingHorizontal: 24,
       paddingTop: 24,
       paddingBottom: 24,
