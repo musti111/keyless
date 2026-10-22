@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import WelcomeScreen from './src/screens/WelcomeScreen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
@@ -67,15 +66,9 @@ type Screen =
   | 'signInRequest';
 
 export default function App() {
-  const [introSeen, setIntroSeen] = useState<boolean | null>(null);
-  useEffect(() => {
-    let active = true;
-    void AsyncStorage.getItem('keyless_welcome_v1').then(value => { if (active) setIntroSeen(value === 'seen'); }).catch(() => { if (active) setIntroSeen(false); });
-    return () => { active = false; };
-  }, []);
+  const [introSeen, setIntroSeen] = useState(false);
   function finishIntro() {
     setIntroSeen(true);
-    void AsyncStorage.setItem('keyless_welcome_v1', 'seen').catch(() => {});
     if (screen === 'welcome') setScreen('createIdentity');
   }
 
@@ -125,76 +118,33 @@ export default function App() {
   // ==================================================
 
   useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     async function bootstrapKeyless() {
       try {
-        const [
-          savedState,
-          identityExists,
-        ] = await Promise.all([
-          getAppState(),
-          hasKeylessIdentity(),
-        ]);
-
-        setTrustedComputers(
-          savedState.trustedComputers
-        );
-
-        if (
-          savedState.setupComplete &&
-          identityExists
-        ) {
-          const identity =
-            await getKeylessIdentity();
-
-          if (identity) {
-            try {
-              /*
-               * The backend is authoritative for whether a
-               * computer is still trusted.
-               *
-               * Refresh the phone's in-memory trusted-computer
-               * list so a previously revoked computer is not
-               * shown again after restarting the app.
-               */
-              const serverTrustedComputers =
-                await getTrustedComputers(
-                  identity.credentialId
-                );
-
-              setTrustedComputers(
-                serverTrustedComputers.map(
-                  (computer) => ({
-                    computerName:
-                      computer.computerName,
-
-                    computerDeviceId:
-                      computer.computerDeviceId,
-                  })
-                )
-              );
-            } catch (error) {
-              console.warn(
-                'Could not refresh existing Keyless state:',
-                error
-              );
-            }
-          }
-
-          setScreen('home');
-        } else {
-          setScreen('welcome');
-        }
-      } catch (error) {
-        console.error(
-          'Could not initialise Keyless:',
-          error
-        );
-
-        setScreen('welcome');
+        const [savedState, identityExists] = await Promise.all([getAppState(), hasKeylessIdentity()]);
+        if (!active) return;
+        setTrustedComputers(savedState.trustedComputers);
+        // Local setup decides the destination; the welcome screen remains in front.
+        setScreen(savedState.setupComplete && identityExists ? 'home' : 'welcome');
+        if (!savedState.setupComplete || !identityExists) return;
+        const identity = await getKeylessIdentity();
+        if (!active || !identity) return;
+        timeout = setTimeout(() => controller.abort(), 8000);
+        try {
+          const computers = await getTrustedComputers(identity.credentialId, controller.signal);
+          if (active) setTrustedComputers(computers.map(computer => ({computerName:computer.computerName,computerDeviceId:computer.computerDeviceId})));
+        } catch {
+          // Offline startup must not block navigation. Signed actions still
+          // fetch current server trust before approval or revocation.
+        } finally { if (timeout) clearTimeout(timeout); }
+      } catch {
+        if (active) setScreen('welcome');
       }
     }
-
-    bootstrapKeyless();
+    void bootstrapKeyless();
+    return () => { active = false; controller.abort(); if (timeout) clearTimeout(timeout); };
   }, []);
 
   // ==================================================
@@ -1191,7 +1141,7 @@ export default function App() {
   // STARTUP LOADING
   // ==================================================
 
-  if (screen === null || introSeen === null) {
+  if (screen === null) {
     return (
       <SafeAreaView
         style={

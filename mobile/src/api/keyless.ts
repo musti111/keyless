@@ -323,13 +323,15 @@ export async function approvePairing(
 // ==================================================
 
 export async function getTrustedComputers(
-  credentialId: string
+  credentialId: string,
+  signal?: AbortSignal
 ): Promise<ServerTrustedComputer[]> {
   const response =
     await fetch(
       `${KEYLESS_SERVER}/trusted-computers/${encodeURIComponent(
         credentialId
-      )}`
+      )}`,
+      { signal }
     );
 
   if (!response.ok) {
