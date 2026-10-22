@@ -24,6 +24,7 @@ import {
 } from '../crypto/identity';
 
 type Props = {
+  onShowWelcome?: () => void;
   onVerifyComputerSetup?: () => void;
   onReviewPhoneSetup?: () => void;
   computerName?: string;
@@ -49,6 +50,7 @@ export default function HomeScreen({
   onConnectComputer,
   onVerifyComputerSetup,
   onReviewPhoneSetup,
+  onShowWelcome,
   onReviewSignIn,
   onRevokeComputer,
 }: Props) {
@@ -56,6 +58,7 @@ export default function HomeScreen({
   function showSettings() {
     Alert.alert('Keyless settings', 'Manage your phone and account setup.', [
       ...(onReviewPhoneSetup ? [{text:'Phones & recovery',onPress:onReviewPhoneSetup}] : []),
+      ...(onShowWelcome ? [{text:'Welcome tour',onPress:onShowWelcome}] : []),
       {text:'Phone details',onPress:()=>void showPhoneFingerprint()},
       {text:'Close',style:'cancel' as const},
     ]);

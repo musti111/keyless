@@ -1,3 +1,5 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import WelcomeScreen from './src/screens/WelcomeScreen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 
@@ -65,6 +67,18 @@ type Screen =
   | 'signInRequest';
 
 export default function App() {
+  const [introSeen, setIntroSeen] = useState<boolean | null>(null);
+  useEffect(() => {
+    let active = true;
+    void AsyncStorage.getItem('keyless_welcome_v1').then(value => { if (active) setIntroSeen(value === 'seen'); }).catch(() => { if (active) setIntroSeen(false); });
+    return () => { active = false; };
+  }, []);
+  function finishIntro() {
+    setIntroSeen(true);
+    void AsyncStorage.setItem('keyless_welcome_v1', 'seen').catch(() => {});
+    if (screen === 'welcome') setScreen('createIdentity');
+  }
+
   const [screen, setScreen] =
     useState<Screen | null>(null);
 
@@ -1177,7 +1191,7 @@ export default function App() {
   // STARTUP LOADING
   // ==================================================
 
-  if (screen === null) {
+  if (screen === null || introSeen === null) {
     return (
       <SafeAreaView
         style={
@@ -1205,6 +1219,8 @@ export default function App() {
   // ==================================================
   // SIGN-IN REQUEST
   // ==================================================
+
+  if (!introSeen || screen === 'welcome') return <WelcomeScreen returning={screen !== 'welcome'} onContinue={finishIntro} />;
 
   if (
     screen ===
@@ -1255,6 +1271,7 @@ export default function App() {
 
     return (
       <HomeScreen
+        onShowWelcome={() => setIntroSeen(false)}
         onVerifyComputerSetup={() => setScreen('computerTrustSetup')}
         onReviewPhoneSetup={() => setScreen('phoneEnrollmentSetup')}
         computerName={
