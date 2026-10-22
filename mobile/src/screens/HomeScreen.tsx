@@ -58,7 +58,7 @@ export default function HomeScreen({
   function showSettings() {
     Alert.alert('Keyless settings', 'Manage your phone and account setup.', [
       ...(onReviewPhoneSetup ? [{text:'Phones & recovery',onPress:onReviewPhoneSetup}] : []),
-      ...(onShowWelcome ? [{text:'Welcome tour',onPress:onShowWelcome}] : []),
+      ...(onShowWelcome ? [{text:'Welcome screen',onPress:onShowWelcome}] : []),
       {text:'Phone details',onPress:()=>void showPhoneFingerprint()},
       {text:'Close',style:'cancel' as const},
     ]);
