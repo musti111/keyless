@@ -411,13 +411,15 @@ export async function revokeTrustedComputer(
 // ==================================================
 
 export async function getPendingAuthRequests(
-  credentialId: string
+  credentialId: string,
+  signal?: AbortSignal
 ): Promise<AuthSession[]> {
   const response =
     await fetch(
       `${KEYLESS_SERVER}/auth/pending/${encodeURIComponent(
         credentialId
-      )}`
+      )}`,
+      { signal }
     );
 
   if (!response.ok) {
