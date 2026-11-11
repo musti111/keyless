@@ -1,3 +1,4 @@
+import DetailPage from './DetailPage';
 import HostedRecoverySetupScreen from './HostedRecoverySetupScreen';
 import { runHostedBrowserSignin } from '../crypto/hostedBrowserSignin';
 import * as SecureStore from 'expo-secure-store';
@@ -41,7 +42,7 @@ export default function HostedTestConnectionScreen({ onClose }: { onClose: () =>
     finally{clearTimeout(timer);request.current=null;if(alive.current)setBrowserBusy(false);}
   }
   if(recoveryOpen)return <HostedRecoverySetupScreen onClose={()=>setRecoveryOpen(false)} />;
-  return <ScrollView style={styles.page} contentContainerStyle={styles.content}>
+  return <DetailPage onBack={close}>
     <Text style={styles.label}>HOSTED TEST</Text>
     <Text accessibilityRole="header" style={styles.heading}>Check connection</Text>
     <Text style={styles.body}>Check whether this iPhone can reach the Keyless test server over HTTPS.</Text>
@@ -64,7 +65,6 @@ export default function HostedTestConnectionScreen({ onClose }: { onClose: () =>
     <Text accessibilityLiveRegion="polite" style={styles.result}>{browserResult}</Text>
     <Text style={styles.body}>Public phone key for configuring this disposable test:</Text><Text selectable style={styles.address}>{phoneKey}</Text>
     <TouchableOpacity accessibilityRole="button" disabled={browserBusy||proof==='checking'||phase==='checking'} onPress={()=>setRecoveryOpen(true)} style={styles.button}><Text style={styles.buttonText}>Disposable recovery setup</Text></TouchableOpacity>
-    <TouchableOpacity accessibilityRole="button" onPress={close} style={styles.close}><Text style={styles.body}>Close</Text></TouchableOpacity>
-  </ScrollView>;
+  </DetailPage>;
 }
 const styles = StyleSheet.create({ page: { flex: 1, backgroundColor: '#F7F7FA' }, content: { padding: 28, paddingTop: 64, paddingBottom: 48 }, label: { fontSize: 15, color: '#555' }, heading: { marginTop: 16, fontSize: 32, fontWeight: '700', color: '#111' }, body: { marginTop: 20, fontSize: 18, lineHeight: 27, color: '#444' }, address: { marginTop: 24, fontSize: 17, color: '#111' }, result: { marginTop: 28, fontSize: 19, lineHeight: 28, color: '#111' }, button: { marginTop: 28, padding: 20, borderRadius: 18, backgroundColor: '#111', alignItems: 'center' }, buttonText: { color: '#FFF', fontSize: 18, fontWeight: '600' }, disabled: { opacity: 0.45 }, close: { padding: 20, alignItems: 'center' } });

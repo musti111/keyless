@@ -1,3 +1,4 @@
+import DetailPage from './DetailPage';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -7,12 +8,11 @@ export default function EnrollmentScannerScreen({onScanned,onCancel,isAccepted=i
   const [permission,requestPermission]=useCameraPermissions();
   const accepted=useRef(false);
   const [message,setMessage]=useState('Scan the phone setup QR shown by your local Keyless setup terminal.');
-  if(!permission)return <View style={styles.center}><ActivityIndicator/></View>;
-  if(!permission.granted)return <View style={styles.permission}>
+  if(!permission)return <DetailPage onBack={onCancel}><ActivityIndicator/></DetailPage>;
+  if(!permission.granted)return <DetailPage onBack={onCancel}>
     <Text style={styles.title}>Allow the camera</Text><Text style={styles.body}>Keyless uses your camera to scan the computer’s phone setup request.</Text>
     <TouchableOpacity style={styles.button} onPress={requestPermission} accessibilityRole="button"><Text style={styles.white}>Allow camera</Text></TouchableOpacity>
-    <TouchableOpacity style={styles.button} onPress={onCancel} accessibilityRole="button"><Text style={styles.white}>Cancel</Text></TouchableOpacity>
-  </View>;
+  </DetailPage>;
   return <View style={styles.page}>
     <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{barcodeTypes:['qr']}}
       onBarcodeScanned={result=>{
@@ -21,7 +21,7 @@ export default function EnrollmentScannerScreen({onScanned,onCancel,isAccepted=i
         accepted.current=true;
         onScanned(result.data); // Shape recognition is not trust; controller verifies the signed request.
       }}/>
-    <View style={styles.top}><TouchableOpacity onPress={()=>{accepted.current=true;onCancel();}} accessibilityRole="button"><Text style={styles.white}>Cancel</Text></TouchableOpacity>
+    <View style={styles.top}><TouchableOpacity onPress={()=>{accepted.current=true;onCancel();}} accessibilityRole="button"><Text style={styles.white}>‹ Back</Text></TouchableOpacity>
       <Text style={styles.titleLight}>Scan phone setup</Text></View>
     <View style={styles.frame} pointerEvents="none"/>
     <View style={styles.bottom}><Text style={styles.white} accessibilityLiveRegion="polite">{message}</Text></View>

@@ -1,3 +1,4 @@
+import DetailPage from './DetailPage';
 import { useState } from 'react';
 import { ScrollView, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import VerifyComputerScreen from './VerifyComputerScreen';
@@ -25,7 +26,7 @@ export default function ComputerTrustSetupScreen({onClose}:{onClose:()=>void}) {
     finally { setBusy(false); }
   }
   if (authority) return <VerifyComputerScreen authority={authority} onDone={onClose} onCancel={onClose}/>;
-  return <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+  return <DetailPage onBack={onClose}>
     <Text style={styles.heading} accessibilityRole="header">Computer setup trust</Text>
     <Text style={styles.body}>This prototype setup step verifies your computer for future phone enrollment. It does not pair the computer or sign you in.</Text>
     <Text style={styles.body}>Paste the public setup transfer exported from your computer. You will compare its fingerprint with your local terminal on the next screen.</Text>
@@ -35,8 +36,7 @@ export default function ComputerTrustSetupScreen({onClose}:{onClose:()=>void}) {
     <TouchableOpacity style={styles.button} disabled={busy||!text.trim()} onPress={review} accessibilityRole="button">
       <Text style={styles.buttonText}>{busy?'Checking…':'Review computer'}</Text>
     </TouchableOpacity>
-    <TouchableOpacity style={styles.cancel} onPress={onClose} accessibilityRole="button"><Text>Cancel setup</Text></TouchableOpacity>
-  </ScrollView>;
+  </DetailPage>;
 }
 const styles=StyleSheet.create({page:{flex:1,backgroundColor:'#F7F7FA'},content:{padding:28,paddingTop:64},
  heading:{fontSize:32,fontWeight:'700',color:'#111111'},body:{fontSize:17,lineHeight:25,color:'#66666F',marginTop:20},

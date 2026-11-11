@@ -1,3 +1,4 @@
+import DetailPage from './DetailPage';
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import { reviewHostedRecoverySetup } from '../crypto/hostedRecoverySetup';
@@ -17,12 +18,11 @@ export default function HostedRecoverySetupScreen({onClose}:{onClose:()=>void}){
   catch{if(active.current){setReview(null);setMessage('Approval did not finish. Start a fresh test setup.');}}
   finally{working.current=false;if(active.current)setBusy(false);}
  }
- return <ScrollView contentContainerStyle={styles.page}><Text style={styles.title}>Disposable recovery setup</Text>
+ return <DetailPage onBack={close}><Text style={styles.title}>Disposable recovery setup</Text>
   <Text style={styles.body}>This enables recovery only for the hosted test account. Save its separate TEST recovery code on your computer. Never enter your live recovery code here.</Text>
   {!review&&!proof&&<><TextInput accessibilityLabel="Signed disposable recovery request" multiline value={input} onChangeText={setInput} autoCapitalize="none" autoCorrect={false} maxLength={8192} style={styles.input}/><TouchableOpacity disabled={busy||!input.trim()} onPress={()=>void inspect()} style={styles.button}><Text style={styles.buttonText}>Review test setup</Text></TouchableOpacity></>}
   <Text accessibilityLiveRegion="polite" style={styles.body}>{message}</Text>
   {review&&!proof&&<><Text style={styles.body}>Account: {review.authorityScope.scope}{'\n'}Expires: {new Date(review.context.expiresAt).toLocaleTimeString()}</Text><TouchableOpacity disabled={busy} onPress={()=>void approve()} style={styles.button}><Text style={styles.buttonText}>Approve test recovery</Text></TouchableOpacity></>}
-  {!!proof&&<TextInput accessibilityLabel="Signed test recovery response" value={proof} editable={false} multiline selectTextOnFocus style={styles.input}/>}
-  <TouchableOpacity onPress={close} style={styles.button}><Text style={styles.buttonText}>Close</Text></TouchableOpacity></ScrollView>;
+  {!!proof&&<TextInput accessibilityLabel="Signed test recovery response" value={proof} editable={false} multiline selectTextOnFocus style={styles.input}/>}</DetailPage>;
 }
 const styles=StyleSheet.create({page:{padding:28,paddingTop:64,paddingBottom:48,backgroundColor:'#F7F7FA'},title:{fontSize:30,fontWeight:'700'},body:{fontSize:17,lineHeight:26,marginTop:20},input:{minHeight:160,marginTop:24,padding:14,borderWidth:1,borderColor:'#777',borderRadius:12},button:{marginTop:24,padding:20,borderRadius:16,backgroundColor:'#111'},buttonText:{color:'#fff',fontSize:18,textAlign:'center'}});

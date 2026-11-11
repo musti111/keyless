@@ -1,3 +1,4 @@
+import DetailPage from './DetailPage';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { desktopAuthorityFingerprint, provisionEnrollmentAuthority } from '../crypto/enrollment-authority';
@@ -25,7 +26,7 @@ export default function VerifyComputerScreen(props: Props) {
     desktopAuthorityFingerprint(authority).then(value => {
       if (alive.current) { setFingerprint(value); setStage('review'); }
     }).catch(() => {
-      if (alive.current) { setError('This computer’s details could not be checked. Cancel setup and try again.'); setStage('failed'); }
+      if (alive.current) { setError('This computer’s details could not be checked. Go back and try again.'); setStage('failed'); }
     });
     return () => { alive.current = false; };
   }, [authority]);
@@ -47,7 +48,7 @@ export default function VerifyComputerScreen(props: Props) {
     }
   }
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <DetailPage onBack={() => { locked.current=true; props.onCancel(); }} backDisabled={stage==='saving'}>
       <View style={styles.icon}><Text style={styles.iconText}>K</Text></View>
       <Text style={styles.heading} accessibilityRole="header">{stage === 'saved' ? 'Computer verified' : 'Verify your computer'}</Text>
       <Text style={styles.body}>{stage === 'saved'
@@ -60,7 +61,7 @@ export default function VerifyComputerScreen(props: Props) {
         <Text style={styles.label}>Public-key fingerprint (SHA-256 of SPKI)</Text>
         {stage === 'loading' ? <ActivityIndicator /> : <Text style={styles.fingerprint}>{fingerprint.match(/.{8}/g)?.join(' ')}</Text>}
       </View>
-      {changed ? <Text style={styles.error} accessibilityRole="alert">Computer details changed. Cancel and start a new setup.</Text> : null}
+      {changed ? <Text style={styles.error} accessibilityRole="alert">Computer details changed. Go back and start a new setup.</Text> : null}
       {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
       {stage === 'review' && !changed ? <>
         <Text style={styles.body}>Every group above must match the fingerprint in your computer’s local terminal. Check the website and computer ID too. Cancel if anything differs.</Text>
@@ -75,10 +76,8 @@ export default function VerifyComputerScreen(props: Props) {
             accessibilityRole="button" accessibilityState={{disabled, busy:stage==='saving'}}>
             {stage === 'saving' ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Trust this computer for setup</Text>}
           </TouchableOpacity>
-          <TouchableOpacity style={styles.cancel} disabled={stage==='saving'} onPress={() => { locked.current=true; props.onCancel(); }} accessibilityRole="button"
-            accessibilityState={{disabled:stage==='saving'}}><Text style={styles.body}>Cancel setup</Text></TouchableOpacity>
         </>}
-    </ScrollView>
+    </DetailPage>
   );
 }
 
