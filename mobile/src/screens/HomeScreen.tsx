@@ -1,10 +1,11 @@
+import { createRequestPoller } from '../api/request-poller';
 import KeylessInfoScreen from './KeylessInfoScreen';
 import RecoveryEntryScreen from './RecoveryEntryScreen';
 import * as Crypto from 'expo-crypto';
 import { toByteArray } from 'base64-js';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AppState, ActivityIndicator, Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AuthSession, getPendingAuthRequests } from '../api/keyless';
 import { getKeylessIdentity } from '../crypto/identity';
 import PhoneEnrollmentSetupScreen from './PhoneEnrollmentSetupScreen';
@@ -31,27 +32,28 @@ export default function HomeScreen({computerName,computerDeviceId,revokingComput
   const [pending,setPending]=useState<AuthSession|null>(null),[checking,setChecking]=useState(true),[offline,setOffline]=useState(false);
   const [retry,setRetry]=useState(0);
   const [help,setHelp]=useState(false);
-  const pollVersion=useRef(0);
   const [tools,setTools]=useState(false),[deviceDetails,setDeviceDetails]=useState(false);
   const hasComputer=Boolean(computerName&&computerDeviceId);
   const connectionColor=checking?'#666670':offline?'#A66B12':'#21834A';
   const connectionText=checking?'Checking request connection':offline?'Request connection unavailable':'Request connection available';
   useEffect(()=>{
-    let active=true,inFlight=false,controller:AbortController|undefined;
-    const version=++pollVersion.current;
-    async function poll(){
-      if(inFlight)return;inFlight=true;controller=new AbortController();
-      const timer=setTimeout(()=>controller?.abort(),8000);
-      try{
+    const poller=createRequestPoller<AuthSession[]>({
+      load:async signal=>{
         const identity=await getKeylessIdentity();
-        if(!active)return;
-        const requests=await getPendingAuthRequests(identity.credentialId,controller.signal);
-        if(active && version===pollVersion.current){setPending(requests.find(item=>item.status==='pending'&&item.expiresAt>Date.now())??null);setOffline(false);}
-      }catch{if(active){setPending(null);setOffline(true);}}
-      finally{clearTimeout(timer);inFlight=false;if(active)setChecking(false);}
-    }
-    void poll();const interval=setInterval(()=>void poll(),3000);
-    return()=>{active=false;controller?.abort();clearInterval(interval);};
+        if(signal.aborted)throw Error('Request cancelled');
+        return getPendingAuthRequests(identity.credentialId,signal);
+      },
+      onChecking:()=>{setPending(null);setChecking(true);},
+      onPause:()=>{setPending(null);setChecking(true);},
+      onResult:requests=>{
+        setPending(requests.find(item=>item.status==='pending'&&item.expiresAt>Date.now())??null);
+        setOffline(false);setChecking(false);
+      },
+      onError:()=>{setPending(null);setOffline(true);setChecking(false);},
+    });
+    const subscription=AppState.addEventListener('change',state=>poller.setActive(state==='active'));
+    poller.setActive(AppState.currentState==='active'||AppState.currentState===null);
+    return()=>{subscription.remove();poller.dispose();};
   },[retry]);
   function phoneDetails(){setDetail('identity');}
   const close=()=>setDetail(null);
