@@ -24,6 +24,18 @@ const DESKTOP_PROOF_TTL_MS =
 app.use(cors());
 app.use(express.json());
 
+// Relay only. The phone verifies the desktop signature and its own fresh nonce.
+app.post('/recovery/status',async(req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  const body=req.body;
+  if(!body||Object.keys(body).sort().join(',')!=='credentialId,nonce,publicKey'||typeof body.credentialId!=='string'||body.credentialId.length>256||typeof body.publicKey!=='string'||body.publicKey.length!==44||typeof body.nonce!=='string'||!/^[a-f0-9]{64}$/.test(body.nonce))return res.status(400).json({error:'Invalid request'});
+  try{
+    const result=await fetch('http://127.0.0.1:4100/recovery-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
+    if(!result.ok)return res.status(503).json({error:'Recovery status unavailable'});
+    return res.json(await result.json());
+  }catch{return res.status(503).json({error:'Recovery status unavailable'});}
+});
+
 // ==================================================
 // TYPES
 // ==================================================

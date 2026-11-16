@@ -1,3 +1,4 @@
+import { getRecoveryStatus, RecoveryStatus } from '../crypto/recovery-status';
 import { createRequestPoller } from '../api/request-poller';
 import KeylessInfoScreen from './KeylessInfoScreen';
 import RecoveryEntryScreen from './RecoveryEntryScreen';
@@ -34,6 +35,26 @@ export default function HomeScreen({computerName,computerDeviceId,revokingComput
   const [help,setHelp]=useState(false);
   const [tools,setTools]=useState(false),[deviceDetails,setDeviceDetails]=useState(false);
   const hasComputer=Boolean(computerName&&computerDeviceId);
+  const [recoveryStatus,setRecoveryStatus]=useState<RecoveryStatus|null>(null);
+  useEffect(()=>{
+    let alive=true,active=AppState.currentState==='active'||AppState.currentState===null,version=0;
+    let controller:AbortController|undefined,deadline:ReturnType<typeof setTimeout>|undefined,expiry:ReturnType<typeof setTimeout>|undefined;
+    function clear(){version++;controller?.abort();clearTimeout(deadline);clearTimeout(expiry);}
+    async function refresh(){
+      if(!alive||!active)return;
+      clear();setRecoveryStatus(null);const ticket=version;controller=new AbortController();const signal=controller.signal;
+      deadline=setTimeout(()=>{if(alive&&ticket===version){version++;controller?.abort();setRecoveryStatus(null);}},8000);
+      try{const value=await getRecoveryStatus(signal);if(alive&&active&&ticket===version){
+        setRecoveryStatus(value);expiry=setTimeout(()=>{if(alive)setRecoveryStatus(null);},Math.max(0,value.expiresAt-Date.now()));
+      }}catch{if(alive&&ticket===version)setRecoveryStatus(null);}
+      finally{if(ticket===version)clearTimeout(deadline);}
+    }
+    const listener=AppState.addEventListener('change',state=>{active=state==='active';clear();setRecoveryStatus(null);if(active)void refresh();});
+    void refresh();const timer=setInterval(()=>void refresh(),30000);
+    return()=>{alive=false;clear();clearInterval(timer);listener.remove();};
+  },[detail,retry]);
+  const recoveryLabel=recoveryStatus?.status==='enabled'?'Code set up · Web Demo on this PC':recoveryStatus?.status==='not-enabled'?'Code not set up · Review setup':recoveryStatus?.status==='revoked'?'Phone revoked · Review recovery':'Status not confirmed · Review setup';
+
   const connectionColor=checking?'#666670':offline?'#A66B12':'#21834A';
   const connectionText=checking?'Checking request connection':offline?'Request connection unavailable':'Request connection available';
   useEffect(()=>{
@@ -78,7 +99,7 @@ export default function HomeScreen({computerName,computerDeviceId,revokingComput
         </View>
         <View style={styles.homeUtilities}>
           {!hasComputer?<TouchableOpacity accessibilityRole="button" style={styles.utilityRow} onPress={onConnectComputer}><View style={styles.grow}><Text style={styles.rowTitle}>Connect your first computer</Text><Text style={styles.description}>Scan its pairing code to get started.</Text></View><Text style={styles.chevron}>›</Text></TouchableOpacity>:null}
-          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Recovery, status not confirmed. Review recovery setup" style={styles.utilityRow} onPress={()=>setDetail('recovery')}><View style={styles.grow}><Text style={styles.rowTitle}>Recovery</Text><Text style={styles.description}>Status not confirmed · Review setup</Text></View><Text style={styles.chevron}>›</Text></TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Recovery. '+recoveryLabel} style={styles.utilityRow} onPress={()=>setDetail('recovery')}><View style={styles.grow}><Text style={styles.rowTitle}>Recovery</Text><Text style={styles.description}>{recoveryLabel}</Text></View><Text style={styles.chevron}>›</Text></TouchableOpacity>
         </View>
       </>:null}
       {tab==='Devices'?<>

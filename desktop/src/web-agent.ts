@@ -1577,6 +1577,18 @@ async function handleRequest(
   res: ServerResponse
 ) {
   try {
+    if(req.url==='/recovery-status'&&req.method==='POST'){
+      res.setHeader('Cache-Control','no-store');
+      if(req.headers.origin||!['127.0.0.1:4100','localhost:4100'].includes(req.headers.host||'')||!/^application\/json(?:;|$)/i.test(req.headers['content-type']||'')){
+        res.writeHead(403,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'Local relay required'}));return;
+      }
+      try{
+        const {signRecoveryStatus}=require('../../tools/enrollment/shared/recovery-status.cjs');
+        const result=signRecoveryStatus(path.resolve(process.cwd(),'..'),await readJsonBody(req));
+        res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(result));
+      }catch{res.writeHead(503,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'Recovery status unavailable'}));}
+      return;
+    }
     // ------------------------------------------------
     // PREFLIGHT
     // ------------------------------------------------
