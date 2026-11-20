@@ -14,6 +14,7 @@ import AdditionalPhoneScreen from './AdditionalPhoneScreen';
 import RecoverySetupScreen from './RecoverySetupScreen';
 import RecoveryReplacementScreen from './RecoveryReplacementScreen';
 import HostedTestConnectionScreen from './HostedTestConnectionScreen';
+import IndependentSigninScreen from './IndependentSigninScreen';
 import ComputerTrustSetupScreen from './ComputerTrustSetupScreen';
 
 type Props={onShowWelcome?:()=>void;onVerifyComputerSetup?:()=>void;onReviewPhoneSetup?:()=>void;computerName?:string;computerDeviceId?:string;revokingComputer?:boolean;onConnectComputer:()=>void;onReviewSignIn:(request:AuthSession)=>void;onRevokeComputer:(id:string)=>void};
@@ -24,7 +25,7 @@ function TabIcon({name,selected}:{name:Tab;selected:boolean}) {
     {name==='Home'?<><View style={[styles.houseRoof,{borderColor:color}]}/><View style={[styles.houseBody,{borderColor:color}]}><View style={[styles.houseDoor,{borderColor:color}]}/></View></>:name==='Devices'?<><View style={[styles.monitor,{borderColor:color}]}/><View style={[styles.monitorStand,{backgroundColor:color}]}/><View style={[styles.monitorFoot,{backgroundColor:color}]}/></>:<>{[0,1,2].map(index=><View key={index} style={[styles.sliderRail,{top:4+index*8,backgroundColor:color}]}><View style={[styles.sliderKnob,{left:index===1?13:5,borderColor:color}]}/></View>)}</>}
   </View>;
 }
-type Detail='phone'|'additional'|'recovery'|'replace'|'tests'|'trust'|'about'|'help'|'identity'|null;
+type Detail='independent'|'phone'|'additional'|'recovery'|'replace'|'tests'|'trust'|'about'|'help'|'identity'|null;
 function Row({title,subtitle,onPress}:{title:string;subtitle:string;onPress:()=>void}) {
   return <TouchableOpacity accessibilityRole="button" style={styles.row} onPress={onPress}><View style={styles.grow}><Text style={styles.actionTitle}>{title}</Text><Text style={styles.description}>{subtitle}</Text></View><Text style={styles.chevron}>›</Text></TouchableOpacity>;
 }
@@ -84,6 +85,7 @@ export default function HomeScreen({computerName,computerDeviceId,revokingComput
   if(detail==='recovery')return <RecoverySetupScreen onClose={close}/>;
   if(detail==='replace')return <RecoveryEntryScreen onClose={close}/>;
   if(detail==='tests')return <HostedTestConnectionScreen onClose={close}/>;
+  if(detail==='independent')return <IndependentSigninScreen onClose={close}/>;
   if(detail==='trust')return <ComputerTrustSetupScreen onClose={close}/>;
   return <SafeAreaView style={styles.page}>
     <StatusBar style="dark"/>
@@ -117,6 +119,7 @@ export default function HomeScreen({computerName,computerDeviceId,revokingComput
         <Text accessibilityRole="header" style={styles.groupTitle}>ABOUT & HELP</Text><Row title="Phone details" subtitle="View your public-key verification code." onPress={()=>void phoneDetails()}/><Row title="About Keyless" subtitle="How Keyless works." onPress={()=>setDetail('about')}/>
         <Row title="Help with sign-ins" subtitle="Connection, approvals, and recovery." onPress={()=>setDetail('help')}/>
         <Text style={styles.note}>Keyless · Version 1.0.0</Text>
+        <Row title="Independent sign-in test" subtitle="Scan a QR for the separate demonstration website." onPress={()=>setDetail('independent')}/>
         {__DEV__ ? <><TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:tools}} style={styles.advancedCard} onPress={()=>setTools(!tools)}><View style={styles.disclosureHeading}><Text style={styles.rowTitle}>Advanced tools</Text><View style={[styles.disclosureChevron,tools&&styles.disclosureOpen]}/></View><Text style={styles.description}>{tools?'Tap to hide setup and test tools.':'Setup trust and hosted tests · Tap to expand'}</Text></TouchableOpacity>
         {tools?<><Row title="Computer setup trust" subtitle="Inspect the trusted setup authority." onPress={()=>setDetail('trust')}/><Row title="Hosted test tools" subtitle="Checks for the separate disposable account." onPress={()=>setDetail('tests')}/></>:null}</> : null}
       </>:null}
