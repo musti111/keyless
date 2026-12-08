@@ -1,0 +1,1 @@
+{"name":"keyless-iphone-preview","private":true,"scripts":{"start":"node server.cjs"},"dependencies":{"qrcode":"1.5.4"}}
