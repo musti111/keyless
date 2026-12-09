@@ -1,5 +1,5 @@
 import * as Auth from 'expo-local-authentication';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import RecoveryEntryScreen from './RecoveryEntryScreen';
@@ -20,19 +20,7 @@ export default function WelcomeScreen({ onContinue, returning = false }: Props) 
   const [page, setPage] = useState<'welcome' | 'help' | 'recovery'>('welcome');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const [faceID, setFaceID] = useState(false);
   const lock = useRef(false);
-
-  useEffect(() => {
-    let active = true;
-    if (returning) {
-      Promise.all([Auth.supportedAuthenticationTypesAsync(), Auth.isEnrolledAsync()])
-        .then(([types, enrolled]) => {
-          if (active) setFaceID(enrolled && types.includes(Auth.AuthenticationType.FACIAL_RECOGNITION));
-        }).catch(() => {});
-    }
-    return () => { active = false; };
-  }, [returning]);
 
   async function unlock() {
     if (lock.current) return;
@@ -53,15 +41,24 @@ export default function WelcomeScreen({ onContinue, returning = false }: Props) 
     }
   }
 
-  if (page === 'recovery') return <RecoveryEntryScreen onClose={() => setPage('help')} />;
+  if (page === 'recovery') return <RecoveryEntryScreen onClose={() => setPage('welcome')} />;
   const help = page === 'help';
-  const heading = help ? 'How Keyless works' : returning ? 'Welcome back.' : 'Your phone\nis your key.';
+  const heading = help ? 'How Keyless works' : 'Your phone\nis your key.';
   const description = help
     ? 'Connect a computer to this phone. When a website requests a sign-in, review the website and computer in Keyless before you approve.'
-    : returning ? 'Unlock Keyless to see your devices and review sign-in requests.'
-    : 'Connect your computer and approve sign-ins from this phone.';
-  const action = help ? 'Back' : returning ? (faceID ? 'Sign in with Face ID' : 'Sign in') : 'Get started';
+    : 'Sign in to Keyless or set up your phone for the first time.';
+  function signIn() {
+    if (returning) void unlock();
+    else setPage('recovery');
+  }
 
+  function signUp() {
+    if (returning) {
+      setNotice('This phone already has a Keyless identity. Sign in to use it, or start setup on a new phone.');
+    } else {
+      onContinue();
+    }
+  }
   return <SafeAreaView style={styles.page}>
     <StatusBar style="light" />
     <ScrollView contentContainerStyle={styles.content} bounces={false}>
@@ -73,16 +70,15 @@ export default function WelcomeScreen({ onContinue, returning = false }: Props) 
       <View style={styles.actions}>
         {!!notice && <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>}
         <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.primary}
-          onPress={() => help ? setPage('welcome') : returning ? void unlock() : onContinue()}>
-          <Text style={styles.primaryText}>{busy ? 'Signing in…' : action}</Text>
+          onPress={() => help ? setPage('welcome') : signIn()}>
+          <Text style={styles.primaryText}>{busy ? 'Signing in…' : help ? 'Back' : 'Sign in'}</Text>
         </TouchableOpacity>
+        {!help && <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.signUp} onPress={signUp}>
+          <Text style={styles.signUpText}>Sign up</Text>
+        </TouchableOpacity>}
         {!help && <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.secondary}
           onPress={() => { setNotice(''); setPage('help'); }}>
           <Text style={styles.secondaryText}>How Keyless works</Text>
-        </TouchableOpacity>}
-        {help && !returning && <TouchableOpacity accessibilityRole="button" style={styles.secondary}
-          onPress={() => setPage('recovery')}>
-          <Text style={styles.secondaryText}>Sign in with recovery</Text>
         </TouchableOpacity>}
       </View>
     </ScrollView>
@@ -103,6 +99,8 @@ const styles = StyleSheet.create({
   actions: { gap: 6 },
   primary: { minHeight: 54, padding: 15, borderRadius: 15, backgroundColor: '#FAFAFC', justifyContent: 'center' },
   primaryText: { color: '#111114', textAlign: 'center', fontSize: 17, fontWeight: '600' },
+  signUp: { minHeight: 52, justifyContent: 'center', borderRadius: 15, borderWidth: 1, borderColor: '#888891' },
+  signUpText: { color: '#FAFAFC', fontSize: 17, textAlign: 'center', fontWeight: '600' },
   secondary: { minHeight: 48, justifyContent: 'center', padding: 10 },
   secondaryText: { color: '#C3C3CB', fontSize: 16, textAlign: 'center' },
   notice: { color: '#FFFFFF', fontSize: 16, textAlign: 'center', marginBottom: 10 },
