@@ -27,8 +27,8 @@ export default function EnrollmentScannerScreen({onScanned,onCancel,isAccepted=i
     <View style={styles.bottom}><Text style={styles.white} accessibilityLiveRegion="polite">{message}</Text></View>
   </View>;
 }
-const styles=StyleSheet.create({page:{flex:1,backgroundColor:'#111111',alignItems:'center',justifyContent:'center'},center:{flex:1,alignItems:'center',justifyContent:'center'},
- permission:{flex:1,padding:28,paddingTop:80,backgroundColor:'#F7F7FA'},title:{fontSize:30,fontWeight:'700'},body:{fontSize:17,marginTop:20,lineHeight:25},
- button:{padding:18,backgroundColor:'#111111',borderRadius:18,marginTop:20,alignItems:'center'},white:{color:'#FFFFFF',fontSize:17,lineHeight:25},
+const styles=StyleSheet.create({page:{flex:1,backgroundColor:'#20211D',alignItems:'center',justifyContent:'center'},center:{flex:1,alignItems:'center',justifyContent:'center'},
+ permission:{flex:1,padding:28,paddingTop:80,backgroundColor:'#F6F6F0'},title:{fontSize:30,fontWeight:'700'},body:{fontSize:17,marginTop:20,lineHeight:25},
+ button:{padding:18,backgroundColor:'#20211D',borderRadius:18,marginTop:20,alignItems:'center'},white:{color:'#FFFFFF',fontSize:17,lineHeight:25},
  top:{position:'absolute',top:64,left:28,right:28},titleLight:{color:'#FFFFFF',fontSize:30,fontWeight:'700',marginTop:24},
- frame:{width:'80%',aspectRatio:1,borderWidth:3,borderColor:'#FFFFFF',borderRadius:20},bottom:{position:'absolute',bottom:48,left:20,right:20,padding:20,backgroundColor:'#111111',borderRadius:18}});
+ frame:{width:'80%',aspectRatio:1,borderWidth:3,borderColor:'#FFFFFF',borderRadius:20},bottom:{position:'absolute',bottom:48,left:20,right:20,padding:20,backgroundColor:'#20211D',borderRadius:18}});

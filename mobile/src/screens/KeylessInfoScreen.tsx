@@ -36,4 +36,4 @@ export default function KeylessInfoScreen({kind,onClose}:{kind:'about'|'help'|'i
     </>}
   </DetailPage>;
 }
-const styles=StyleSheet.create({title:{fontSize:32,fontWeight:'700',letterSpacing:-0.8,color:'#111'},heading:{fontSize:19,fontWeight:'600',color:'#111',marginTop:32},body:{fontSize:16,lineHeight:25,color:'#595963',marginTop:12},note:{fontSize:14,color:'#595963',marginTop:40},code:{fontSize:16,lineHeight:27,color:'#111',marginTop:14,fontFamily:'monospace'}});
+const styles=StyleSheet.create({title:{fontSize:32,fontWeight:'700',letterSpacing:-0.8,color:'#20211D'},heading:{fontSize:19,fontWeight:'600',color:'#20211D',marginTop:32},body:{fontSize:16,lineHeight:25,color:'#585A50',marginTop:12},note:{fontSize:14,color:'#585A50',marginTop:40},code:{fontSize:16,lineHeight:27,color:'#20211D',marginTop:14,fontFamily:'monospace'}});

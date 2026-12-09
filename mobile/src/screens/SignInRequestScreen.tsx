@@ -259,7 +259,7 @@ const styles =
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: '#F7F7FA',
+      backgroundColor: '#F6F6F0',
     },
 
     content: {
@@ -287,7 +287,7 @@ const styles =
       width: 70,
       height: 70,
       borderRadius: 22,
-      backgroundColor: '#111111',
+      backgroundColor: '#20211D',
       alignItems: 'center',
       justifyContent: 'center',
       marginBottom: 24,
@@ -308,7 +308,7 @@ const styles =
 
     title: {
       marginTop: 10,
-      color: '#111111',
+      color: '#20211D',
       fontSize: 38,
       lineHeight: 44,
       fontWeight: '700',
@@ -317,7 +317,7 @@ const styles =
 
     subtitle: {
       marginTop: 16,
-      color: '#66666F',
+      color: '#616358',
       fontSize: 17,
       lineHeight: 25,
     },
@@ -328,7 +328,7 @@ const styles =
       borderRadius: 20,
       backgroundColor: '#FFFFFF',
       borderWidth: 1,
-      borderColor: '#E2E2E7',
+      borderColor: '#DEDFD5',
     },
 
     detailRow: {
@@ -343,14 +343,14 @@ const styles =
 
     detailValue: {
       marginTop: 5,
-      color: '#111111',
+      color: '#20211D',
       fontSize: 16,
       fontWeight: '600',
     },
 
     originValue: {
       marginTop: 5,
-      color: '#111111',
+      color: '#20211D',
       fontSize: 14,
       lineHeight: 20,
       fontWeight: '600',
@@ -364,7 +364,7 @@ const styles =
 
     divider: {
       height: 1,
-      backgroundColor: '#ECECF0',
+      backgroundColor: '#EAEAE2',
       marginVertical: 15,
     },
 
@@ -392,7 +392,7 @@ const styles =
       marginTop: 18,
       padding: 17,
       borderRadius: 18,
-      backgroundColor: '#F0F0F3',
+      backgroundColor: '#EBECE4',
       flexDirection: 'row',
     },
 
@@ -417,14 +417,14 @@ const styles =
     },
 
     securityTitle: {
-      color: '#111111',
+      color: '#20211D',
       fontSize: 14,
       fontWeight: '600',
     },
 
     securityText: {
       marginTop: 4,
-      color: '#66666F',
+      color: '#616358',
       fontSize: 12,
       lineHeight: 18,
     },
@@ -437,7 +437,7 @@ const styles =
       minHeight: 58,
       padding: 14,
       borderRadius: 18,
-      backgroundColor: '#111111',
+      backgroundColor: '#20211D',
       alignItems: 'center',
       justifyContent: 'center',
     },

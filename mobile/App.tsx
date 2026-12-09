@@ -1152,7 +1152,7 @@ export default function App() {
 
         <ActivityIndicator
           size="large"
-          color="#111111"
+          color="#20211D"
         />
 
         <Text
@@ -1790,7 +1790,7 @@ export default function App() {
             >
               {loadingPairing ? (
                 <ActivityIndicator
-                  color="#111111"
+                  color="#20211D"
                 />
               ) : (
                 <Text
@@ -2420,12 +2420,12 @@ const styles =
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: '#F7F7FA',
+      backgroundColor: '#F6F6F0',
     },
 
     loadingContainer: {
       flex: 1,
-      backgroundColor: '#F7F7FA',
+      backgroundColor: '#F6F6F0',
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -2447,7 +2447,7 @@ const styles =
       width: 52,
       height: 52,
       borderRadius: 16,
-      backgroundColor: '#111111',
+      backgroundColor: '#20211D',
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -2462,7 +2462,7 @@ const styles =
       marginTop: 12,
       fontSize: 18,
       fontWeight: '600',
-      color: '#111111',
+      color: '#20211D',
     },
 
     hero: {
@@ -2480,7 +2480,7 @@ const styles =
       width: 68,
       height: 68,
       borderRadius: 22,
-      backgroundColor: '#111111',
+      backgroundColor: '#20211D',
       alignItems: 'center',
       justifyContent: 'center',
       marginBottom: 28,
@@ -2521,14 +2521,14 @@ const styles =
       lineHeight: 46,
       fontWeight: '700',
       letterSpacing: -1.3,
-      color: '#111111',
+      color: '#20211D',
     },
 
     subtitle: {
       marginTop: 20,
       fontSize: 18,
       lineHeight: 27,
-      color: '#66666F',
+      color: '#616358',
     },
 
     infoCard: {
@@ -2543,14 +2543,14 @@ const styles =
     infoTitle: {
       fontSize: 16,
       fontWeight: '600',
-      color: '#111111',
+      color: '#20211D',
     },
 
     infoText: {
       marginTop: 6,
       fontSize: 14,
       lineHeight: 21,
-      color: '#66666F',
+      color: '#616358',
     },
 
     input: {
@@ -2560,7 +2560,7 @@ const styles =
       borderWidth: 1,
       borderColor: '#DCDCE2',
       borderRadius: 16,
-      color: '#111111',
+      color: '#20211D',
       fontSize: 15,
     },
 
@@ -2580,7 +2580,7 @@ const styles =
 
     deviceValue: {
       marginTop: 4,
-      color: '#111111',
+      color: '#20211D',
       fontSize: 17,
       fontWeight: '600',
     },
@@ -2593,7 +2593,7 @@ const styles =
 
     divider: {
       height: 1,
-      backgroundColor: '#ECECF0',
+      backgroundColor: '#EAEAE2',
       marginVertical: 16,
     },
 
@@ -2609,7 +2609,7 @@ const styles =
       minHeight: 76,
       paddingHorizontal: 18,
       borderRadius: 18,
-      backgroundColor: '#111111',
+      backgroundColor: '#20211D',
       flexDirection: 'row',
       alignItems: 'center',
     },
@@ -2672,7 +2672,7 @@ const styles =
     },
 
     secondaryActionButtonText: {
-      color: '#111111',
+      color: '#20211D',
       fontSize: 16,
       fontWeight: '600',
     },
@@ -2683,7 +2683,7 @@ const styles =
 
     primaryButton: {
       height: 58,
-      backgroundColor: '#111111',
+      backgroundColor: '#20211D',
       borderRadius: 18,
       alignItems: 'center',
       justifyContent: 'center',

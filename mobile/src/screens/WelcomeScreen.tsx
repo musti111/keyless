@@ -6,13 +6,9 @@ import RecoveryEntryScreen from './RecoveryEntryScreen';
 
 type Props = { onContinue: () => void; returning?: boolean };
 
-function KeyIcon() {
-  return <View accessible={false} style={styles.iconTile}>
-    <View style={styles.key}>
-      <View style={styles.ring} />
-      <View style={styles.shaft} />
-      <View style={styles.tooth} />
-    </View>
+function KeyMark() {
+  return <View accessible={false} style={styles.disc}>
+    {[8, 17, 11].map((height, i) => <View key={i} style={{height, width: 2, backgroundColor: '#272820'}} />)}
   </View>;
 }
 
@@ -43,7 +39,7 @@ export default function WelcomeScreen({ onContinue, returning = false }: Props) 
 
   if (page === 'recovery') return <RecoveryEntryScreen onClose={() => setPage('welcome')} />;
   const help = page === 'help';
-  const heading = help ? 'How Keyless works' : 'Your phone\nis your key.';
+  const heading = help ? 'How Keyless works' : 'Your digital life.\nAlways yours.';
   const description = help
     ? 'Connect a computer to this phone. When a website requests a sign-in, review the website and computer in Keyless before you approve.'
     : 'Sign in to Keyless or set up your phone for the first time.';
@@ -62,23 +58,30 @@ export default function WelcomeScreen({ onContinue, returning = false }: Props) 
   return <SafeAreaView style={styles.page}>
     <StatusBar style="light" />
     <ScrollView contentContainerStyle={styles.content} bounces={false}>
-      <View style={styles.hero}>
-        <KeyIcon />
-        <Text accessibilityRole="header" style={styles.title}>{heading}</Text>
-        <Text style={styles.description}>{description}</Text>
+      <View style={styles.mast}>
+        <Text style={styles.brand}>Keyless</Text>
+        {!help && <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.signIn} onPress={signIn}>
+          <Text style={styles.signInText}>{busy ? 'Signing in…' : 'Sign in'}</Text>
+        </TouchableOpacity>}
       </View>
+      <View style={styles.hero}>
+        <View style={styles.outer}><View style={styles.inner}><KeyMark /></View></View>
+      </View>
+      <Text style={styles.kicker}>{help ? 'KEYLESS' : 'WELCOME TO KEYLESS'}</Text>
+      <Text accessibilityRole="header" style={styles.title}>{heading}</Text>
+      <Text style={styles.description}>{description}</Text>
       <View style={styles.actions}>
         {!!notice && <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>}
         <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.primary}
-          onPress={() => help ? setPage('welcome') : signIn()}>
-          <Text style={styles.primaryText}>{busy ? 'Signing in…' : help ? 'Back' : 'Sign in'}</Text>
+          onPress={() => help ? setPage('welcome') : signUp()}>
+          <Text style={styles.primaryText}>{help ? 'Back' : 'Sign up'}</Text><Text style={styles.primaryText}>→</Text>
         </TouchableOpacity>
-        {!help && <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.signUp} onPress={signUp}>
-          <Text style={styles.signUpText}>Sign up</Text>
-        </TouchableOpacity>}
         {!help && <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.secondary}
           onPress={() => { setNotice(''); setPage('help'); }}>
           <Text style={styles.secondaryText}>How Keyless works</Text>
+        </TouchableOpacity>}
+        {!help && !returning && <TouchableOpacity accessibilityRole="button" style={styles.secondary} onPress={() => setPage('recovery')}>
+          <Text style={styles.secondaryText}>Recover access on a new phone</Text>
         </TouchableOpacity>}
       </View>
     </ScrollView>
@@ -86,21 +89,22 @@ export default function WelcomeScreen({ onContinue, returning = false }: Props) 
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#0A0A0D' },
+  page: { flex: 1, backgroundColor: '#131410' },
   content: { flexGrow: 1, width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: 28, paddingBottom: 16 },
-  hero: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 44 },
-  iconTile: { width: 76, height: 76, borderRadius: 23, backgroundColor: '#19191D', alignItems: 'center', justifyContent: 'center' },
-  key: { width: 32, height: 18, transform: [{ rotate: '45deg' }] },
-  ring: { position: 'absolute', left: 0, top: 1, width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: '#FAFAFC' },
-  shaft: { position: 'absolute', left: 15, top: 8, width: 16, height: 2, backgroundColor: '#FAFAFC' },
-  tooth: { position: 'absolute', right: 1, top: 8, width: 2, height: 7, backgroundColor: '#FAFAFC' },
-  title: { marginTop: 28, fontSize: 39, fontWeight: '700', letterSpacing: -1.4, color: '#FAFAFC', textAlign: 'center' },
-  description: { maxWidth: 330, marginTop: 14, fontSize: 17, lineHeight: 25, textAlign: 'center', color: '#BCBCC5' },
-  actions: { gap: 6 },
-  primary: { minHeight: 54, padding: 15, borderRadius: 15, backgroundColor: '#FAFAFC', justifyContent: 'center' },
-  primaryText: { color: '#111114', textAlign: 'center', fontSize: 17, fontWeight: '600' },
-  signUp: { minHeight: 52, justifyContent: 'center', borderRadius: 15, borderWidth: 1, borderColor: '#888891' },
-  signUpText: { color: '#FAFAFC', fontSize: 17, textAlign: 'center', fontWeight: '600' },
+  mast: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 58 },
+  brand: { fontSize: 21, fontWeight: '700', color: '#F7F7F0' },
+  signIn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
+  signInText: { color: '#FFFFFF', fontSize: 17, fontWeight: '600' },
+  hero: { flexGrow: 1, minHeight: 185, alignItems: 'center', justifyContent: 'center', paddingVertical: 16 },
+  outer: { width: 168, height: 168, borderRadius: 84, borderWidth: 1, borderColor: '#373831', alignItems: 'center', justifyContent: 'center' },
+  inner: { width: 116, height: 116, borderRadius: 58, borderWidth: 1, borderColor: '#46473C', alignItems: 'center', justifyContent: 'center' },
+  disc: { width: 64, height: 64, borderRadius: 32, backgroundColor: '#F2F2E9', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 3 },
+  kicker: { color: '#BFBFB2', fontSize: 11, letterSpacing: 1.5, fontWeight: '600' },
+  title: { marginTop: 10, color: '#FAFAF6', fontSize: 40, fontWeight: '600', letterSpacing: -1.7 },
+  description: { marginTop: 12, color: '#C9C9BE', fontSize: 17, lineHeight: 25 },
+  actions: { marginTop: 32, gap: 2 },
+  primary: { minHeight: 54, paddingHorizontal: 20, borderRadius: 14, backgroundColor: '#FAFAF6', alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
+  primaryText: { color: '#171813', fontSize: 18, fontWeight: '600' },
   secondary: { minHeight: 48, justifyContent: 'center', padding: 10 },
   secondaryText: { color: '#C3C3CB', fontSize: 16, textAlign: 'center' },
   notice: { color: '#FFFFFF', fontSize: 16, textAlign: 'center', marginBottom: 10 },

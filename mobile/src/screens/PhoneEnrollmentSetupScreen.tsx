@@ -74,12 +74,12 @@ export default function PhoneEnrollmentSetupScreen({onClose}:{onClose:()=>void})
   </ScrollView></SafeAreaView>;
 }
 const styles=StyleSheet.create({
- page:{flex:1,backgroundColor:'#F7F7FA'},content:{padding:24,paddingBottom:36},back:{paddingVertical:12,alignSelf:'flex-start'},
- heading:{fontSize:32,fontWeight:'700',color:'#111',marginTop:12},body:{fontSize:17,lineHeight:25,color:'#66666F',marginTop:14},
- card:{backgroundColor:'#FFF',borderWidth:1,borderColor:'#E2E2E7',borderRadius:22,padding:20,marginTop:20},
- cardTitle:{fontSize:18,fontWeight:'600',color:'#111'},hint:{fontSize:15,lineHeight:23,color:'#66666F',marginTop:8},
- section:{fontSize:21,fontWeight:'700',color:'#111',marginTop:28},row:{paddingVertical:14},
+ page:{flex:1,backgroundColor:'#F6F6F0'},content:{padding:24,paddingBottom:36},back:{paddingVertical:12,alignSelf:'flex-start'},
+ heading:{fontSize:32,fontWeight:'700',color:'#20211D',marginTop:12},body:{fontSize:17,lineHeight:25,color:'#616358',marginTop:14},
+ card:{backgroundColor:'#FFF',borderWidth:1,borderColor:'#DEDFD5',borderRadius:22,padding:20,marginTop:20},
+ cardTitle:{fontSize:18,fontWeight:'600',color:'#20211D'},hint:{fontSize:15,lineHeight:23,color:'#616358',marginTop:8},
+ section:{fontSize:21,fontWeight:'700',color:'#20211D',marginTop:28},row:{paddingVertical:14},
  input:{minHeight:150,marginTop:16,padding:16,borderWidth:1,borderColor:'#DDD',borderRadius:16,backgroundColor:'#FFF',textAlignVertical:'top'},
- button:{padding:18,backgroundColor:'#111',borderRadius:16,alignItems:'center',marginTop:20},buttonText:{color:'#FFF',fontSize:17,fontWeight:'600'},
+ button:{padding:18,backgroundColor:'#20211D',borderRadius:16,alignItems:'center',marginTop:20},buttonText:{color:'#FFF',fontSize:17,fontWeight:'600'},
  secondary:{paddingVertical:16,alignItems:'center'},link:{fontSize:16,color:'#44444C'},close:{padding:24,alignItems:'center'},disabled:{opacity:0.45},error:{color:'#B42318',marginTop:16,fontSize:16}
 });

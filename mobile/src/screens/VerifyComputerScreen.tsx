@@ -82,14 +82,14 @@ export default function VerifyComputerScreen(props: Props) {
 }
 
 const styles = StyleSheet.create({
-  container:{flex:1,backgroundColor:'#F7F7FA'},content:{padding:28,paddingTop:64,paddingBottom:48},
-  icon:{width:64,height:64,borderRadius:18,backgroundColor:'#111111',alignItems:'center',justifyContent:'center'},
-  iconText:{fontSize:30,fontWeight:'700',color:'#FFFFFF'},heading:{fontSize:34,fontWeight:'700',marginTop:28,color:'#111111'},
-  body:{fontSize:17,lineHeight:25,color:'#66666F',marginTop:16},card:{backgroundColor:'#FFFFFF',padding:20,borderRadius:22,marginTop:24},
-  label:{fontSize:13,color:'#66666F',marginTop:14},value:{fontSize:17,color:'#111111',marginTop:6},
-  fingerprint:{fontFamily:'monospace',fontSize:18,lineHeight:29,marginTop:12,color:'#111111'},
-  confirm:{flexDirection:'row',alignItems:'center',gap:12,marginTop:20},confirmText:{flex:1,fontSize:16,lineHeight:23,color:'#111111'},
-  button:{backgroundColor:'#111111',borderRadius:18,padding:18,alignItems:'center',marginTop:28,minHeight:58},
+  container:{flex:1,backgroundColor:'#F6F6F0'},content:{padding:28,paddingTop:64,paddingBottom:48},
+  icon:{width:64,height:64,borderRadius:18,backgroundColor:'#20211D',alignItems:'center',justifyContent:'center'},
+  iconText:{fontSize:30,fontWeight:'700',color:'#FFFFFF'},heading:{fontSize:34,fontWeight:'700',marginTop:28,color:'#20211D'},
+  body:{fontSize:17,lineHeight:25,color:'#616358',marginTop:16},card:{backgroundColor:'#FFFFFF',padding:20,borderRadius:22,marginTop:24},
+  label:{fontSize:13,color:'#616358',marginTop:14},value:{fontSize:17,color:'#20211D',marginTop:6},
+  fingerprint:{fontFamily:'monospace',fontSize:18,lineHeight:29,marginTop:12,color:'#20211D'},
+  confirm:{flexDirection:'row',alignItems:'center',gap:12,marginTop:20},confirmText:{flex:1,fontSize:16,lineHeight:23,color:'#20211D'},
+  button:{backgroundColor:'#20211D',borderRadius:18,padding:18,alignItems:'center',marginTop:28,minHeight:58},
   buttonText:{color:'#FFFFFF',fontSize:17,fontWeight:'600'},disabled:{opacity:0.45},cancel:{alignItems:'center',padding:12},
   error:{color:'#B42318',fontSize:16,lineHeight:23,marginTop:18},
 });

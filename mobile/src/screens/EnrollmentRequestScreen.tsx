@@ -120,7 +120,7 @@ export default function EnrollmentRequestScreen(props: Props) {
                 onPress={approve} accessibilityRole="button" accessibilityState={{disabled: blocked || locked.current, busy: pending}}>
                 {pending ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Approve phone setup</Text>}
               </TouchableOpacity>
-            ) : !expired && !changed ? <ActivityIndicator style={styles.waiting} color="#111111" /> : null}
+            ) : !expired && !changed ? <ActivityIndicator style={styles.waiting} color="#20211D" /> : null}
             <TouchableOpacity style={styles.cancel} accessibilityRole="button" onPress={() => props.onCancel(request.transactionId)}>
               <Text style={styles.cancelText}>Cancel setup</Text>
             </TouchableOpacity>
@@ -132,19 +132,19 @@ export default function EnrollmentRequestScreen(props: Props) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F7F7FA' },
+  container: { flex: 1, backgroundColor: '#F6F6F0' },
   content: { padding: 28, paddingBottom: 40, flexGrow: 1 },
-  icon: { width: 64, height: 64, borderRadius: 18, backgroundColor: '#111111', alignItems: 'center', justifyContent: 'center', marginTop: 16 },
+  icon: { width: 64, height: 64, borderRadius: 18, backgroundColor: '#20211D', alignItems: 'center', justifyContent: 'center', marginTop: 16 },
   iconText: { color: '#FFFFFF', fontSize: 30, fontWeight: '700' },
-  label: { marginTop: 28, color: '#66666F', fontSize: 12, letterSpacing: 1 },
-  heading: { marginTop: 10, fontSize: 34, fontWeight: '700', color: '#111111' },
-  description: { marginTop: 16, fontSize: 17, lineHeight: 25, color: '#66666F' },
+  label: { marginTop: 28, color: '#616358', fontSize: 12, letterSpacing: 1 },
+  heading: { marginTop: 10, fontSize: 34, fontWeight: '700', color: '#20211D' },
+  description: { marginTop: 16, fontSize: 17, lineHeight: 25, color: '#616358' },
   card: { marginTop: 24, padding: 20, borderRadius: 22, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E2E8' },
-  detailLabel: { marginTop: 12, fontSize: 13, color: '#66666F' },
-  value: { marginTop: 5, fontSize: 18, color: '#111111', fontWeight: '600' },
-  deviceId: { marginTop: 6, fontSize: 12, color: '#66666F' },
+  detailLabel: { marginTop: 12, fontSize: 13, color: '#616358' },
+  value: { marginTop: 5, fontSize: 18, color: '#20211D', fontWeight: '600' },
+  deviceId: { marginTop: 6, fontSize: 12, color: '#616358' },
   error: { marginTop: 18, fontSize: 16, lineHeight: 23, color: '#B42318' },
-  button: { marginTop: 28, minHeight: 58, padding: 16, borderRadius: 18, backgroundColor: '#111111', alignItems: 'center', justifyContent: 'center' },
+  button: { marginTop: 28, minHeight: 58, padding: 16, borderRadius: 18, backgroundColor: '#20211D', alignItems: 'center', justifyContent: 'center' },
   buttonText: { color: '#FFFFFF', fontSize: 17, fontWeight: '600' },
   disabled: { opacity: 0.45 },
   cancel: { padding: 18, alignItems: 'center' },

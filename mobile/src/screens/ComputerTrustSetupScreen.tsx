@@ -38,8 +38,8 @@ export default function ComputerTrustSetupScreen({onClose}:{onClose:()=>void}) {
     </TouchableOpacity>
   </DetailPage>;
 }
-const styles=StyleSheet.create({page:{flex:1,backgroundColor:'#F7F7FA'},content:{padding:28,paddingTop:64},
- heading:{fontSize:32,fontWeight:'700',color:'#111111'},body:{fontSize:17,lineHeight:25,color:'#66666F',marginTop:20},
+const styles=StyleSheet.create({page:{flex:1,backgroundColor:'#F6F6F0'},content:{padding:28,paddingTop:64},
+ heading:{fontSize:32,fontWeight:'700',color:'#20211D'},body:{fontSize:17,lineHeight:25,color:'#616358',marginTop:20},
  input:{minHeight:180,marginTop:24,padding:16,borderWidth:1,borderColor:'#DDDDDD',borderRadius:18,backgroundColor:'#FFFFFF',textAlignVertical:'top'},
- button:{padding:18,backgroundColor:'#111111',borderRadius:18,alignItems:'center',marginTop:24},buttonText:{color:'#FFFFFF',fontSize:17,fontWeight:'600'},
+ button:{padding:18,backgroundColor:'#20211D',borderRadius:18,alignItems:'center',marginTop:24},buttonText:{color:'#FFFFFF',fontSize:17,fontWeight:'600'},
  cancel:{padding:24,alignItems:'center'},error:{color:'#B42318',marginTop:16,fontSize:16}});
