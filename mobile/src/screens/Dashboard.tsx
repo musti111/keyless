@@ -28,7 +28,19 @@ export default function Dashboard(p:Props){
  const hour=new Date().getHours(),greet=hour<12?'Good morning':hour<18?'Good afternoon':'Good evening';
  const editProfile=()=>{setDraft(name);setEdit(true);};
  const title=p.tab==='Home'?greet+(name?',\n'+name.split(/\s+/)[0]+'.':'.'):p.tab==='Recovery'?'What if you lost\nyour phone today?':p.tab;
- const showAccount=site && accountName?.toLowerCase().includes(query.trim().toLowerCase()) && (filter==='All'||(filter==='Ready to recover'?ready:!ready));
+ const [examples,setExamples]=useState(false);
+ const sampleAccounts=[
+   {name:'Google',handle:'mustafa@gmail.com',badge:'Ready to recover',color:'#4385F5',mark:'G'},
+   {name:'Instagram',handle:'@mustafa.k',badge:'Access protected',color:'#CC43EB',mark:'◎'},
+   {name:'Discord',handle:'mustafa_92',badge:'Extra check required',color:'#5966ED',mark:'◖'},
+   {name:'Google',handle:'studio@keyless.co',badge:'Access protected',color:'#4385F5',mark:'G'},
+ ];
+ const preview=examples&&!site;
+ const accounts=site&&accountName?[{name:accountName,handle:site,badge:ready?'Ready to recover':state,color:'#4385F5',mark:accountName.charAt(0).toUpperCase()}]:preview?sampleAccounts:[];
+ const visibleAccounts=accounts.filter(account=>{
+   const matches=(account.name+' '+account.handle).toLowerCase().includes(query.trim().toLowerCase());
+   return matches&&(filter==='All'||(filter==='Ready to recover'?account.badge==='Ready to recover':!['Ready to recover','Access protected'].includes(account.badge)));
+ });
  const initials=name.split(/\s+/).filter(Boolean).map(x=>x[0]).slice(0,2).join('').toUpperCase()||'ID';
  const text=(v:string,style:object={})=><Text style={[{color:t.ink},style]}>{v}</Text>;
  const sub=(v:string)=>text(v,{fontSize:14,lineHeight:20,color:t.muted});
@@ -74,12 +86,24 @@ export default function Dashboard(p:Props){
  <View style={s.control}><View accessible={false} style={[s.eye,{borderColor:t.green}]}><View style={[s.pupil,{backgroundColor:t.green}]}/></View><View style={s.grow}>{text('You’re in control',{fontSize:14,fontWeight:'700'})}{text('Keyless only approves actions you confirm.',{fontSize:12,color:t.muted,marginTop:5})}</View></View>
  </>}
  {p.tab==='Accounts'&&<>{sub('Manage where you use Keyless and how you can get back in.')}
- <TextInput accessibilityLabel="Search accounts" placeholder="Search accounts" placeholderTextColor={t.muted} value={query} onChangeText={setQuery} autoCapitalize="none" style={[s.search,{backgroundColor:t.tile,color:t.ink}]}/>
- <View style={s.wrap}>{['All','Ready to recover','Needs attention'].map(f=>chip(f==='All'?'All '+count:f,f===filter,()=>setFilter(f)))}</View>
- {showAccount?<TouchableOpacity accessibilityRole="button" style={[s.row,{borderBottomColor:t.line}]} onPress={accountDetails}>
- <View style={[s.accountIcon,{backgroundColor:'#477DEC'}]}>{text(accountName!.slice(0,1).toUpperCase(),{color:'#FFF',fontWeight:'700',fontSize:21})}</View>
- <View style={[s.grow,{gap:4}]}>{text(accountName!,s.bold)}{sub(site!)}{pill(ready?'Ready to recover':state,ready)}</View>{text('›')}</TouchableOpacity>:<View style={[box,s.inset]}>{text(site?'No matching accounts':'No connected accounts yet',s.bold)}{sub(site?'Try another search or filter.':'Pair your computer to get started.')}</View>}
- {outline('＋   Connect a computer',p.connect)}{row('▣','Manage devices','Phone details and paired computers',()=>p.open('devices'))}</>}
+ <View style={[s.accountSearch,{backgroundColor:t.tile}]}>
+ <View accessible={false} style={[s.lens,{borderColor:t.muted}]}><View style={[s.lensHandle,{backgroundColor:t.muted}]}/></View>
+ <TextInput accessibilityLabel="Search accounts" placeholder="Search accounts" placeholderTextColor={t.muted} value={query} onChangeText={setQuery} autoCapitalize="none" autoCorrect={false} style={[s.grow,{fontSize:15,color:t.ink,paddingVertical:10}]}/>
+ <TouchableOpacity accessibilityRole="button" accessibilityLabel="Choose account filter" style={s.filterIcon} onPress={()=>Alert.alert('Filter accounts',undefined,['All','Ready to recover','Needs attention'].map(f=>({text:f,onPress:()=>setFilter(f)})))}>
+ {[15,10,5].map(width=><View key={width} style={{width,height:1.5,backgroundColor:t.muted}}/>)}</TouchableOpacity></View>
+ <View style={s.filterStrip}>{['All','Ready to recover','Needs attention'].map(f=><TouchableOpacity key={f} accessibilityRole="button" accessibilityState={{selected:filter===f}} style={[s.filterPill,{backgroundColor:f===filter?t.ink:t.paper,borderColor:f===filter?t.ink:t.line}]} onPress={()=>setFilter(f)}>
+ {text(f,{color:f===filter?t.bg:t.ink,fontSize:12,fontWeight:'500'})}{f==='All'&&<View style={[s.countBadge,{backgroundColor:f===filter?(mode==='dark'?'#DDDCD4':'#41423D'):t.tile}]}>{text(String(accounts.length),{color:f===filter?t.bg:t.ink,fontWeight:'700',fontSize:11})}</View>}</TouchableOpacity>)}</View>
+ {preview&&<View style={s.spread}>{kicker('EXAMPLE ACCOUNTS')}<TouchableOpacity onPress={()=>setExamples(false)} accessibilityRole="button" style={s.hit}>{sub('Close preview')}</TouchableOpacity></View>}
+ <View style={{borderTopWidth:StyleSheet.hairlineWidth,borderColor:t.line}}>
+ {visibleAccounts.map(account=>{
+ const positive=account.badge==='Ready to recover', attention=account.badge==='Extra check required'||account.badge==='Needs attention';
+ return <TouchableOpacity key={account.handle} accessibilityRole="button" style={[s.serviceRow,{borderColor:t.line}]} onPress={()=>preview?Alert.alert(account.name,'Example account · '+account.handle):accountDetails()}>
+ <View style={[s.accountIcon,{backgroundColor:account.color}]}>{text(account.mark,{color:'#FFF',fontWeight:'800',fontSize:20})}</View>
+ <View style={[s.grow,{gap:3}]}>{text(account.name,s.bold)}{text(account.handle,{color:t.muted,fontSize:13})}
+ <View style={[s.statusPill,{backgroundColor:positive?t.mint:attention?(mode==='light'?'#F2E8DA':'#463622'):t.tile}]}>{text((positive?'●  ':'')+account.badge.toUpperCase(),{color:positive?t.green:attention?(mode==='light'?'#865222':'#E6BD89'):t.muted,fontWeight:'700',letterSpacing:0.6,fontSize:9})}</View></View>{text('›',{fontSize:21})}</TouchableOpacity>})}
+ {!visibleAccounts.length&&<View style={s.inset}>{text(accounts.length?'No matching accounts':'No connected accounts yet',s.bold)}{sub(accounts.length?'Try a different filter or search.':'Connect your first account using your computer.')}{!accounts.length&&<TouchableOpacity accessibilityRole="button" style={s.hit} onPress={()=>{setQuery('');setFilter('All');setExamples(true);}}>{text('Preview example accounts',{color:t.green,fontWeight:'600'})}</TouchableOpacity>}</View>}</View>
+ {outline('＋   Connect an account',()=>Alert.alert('Connect an account','Pair your computer using its Keyless pairing code.',[{text:'Cancel'},{text:'Scan pairing code',onPress:p.connect}]))}
+ {text('Recovery availability depends on each connected service. Some services may require additional verification.',{textAlign:'center',alignSelf:'center',maxWidth:340,fontSize:12,lineHeight:18,color:t.muted,paddingHorizontal:8,marginBottom:6})}</>}
  {p.tab==='Recovery'&&<>{sub('Review how you can prove it’s you and get back into eligible accounts.')}
  <View style={[s.darkCard,s.requestBody]}><View style={[s.round,{backgroundColor:'#E1ECE4'}]}><KeylessIcon name="Recovery" color="#426D57" size={20}/></View>
  <View style={[s.grow,{gap:7}]}>{pill(state,ready)}{text(ready?'Your backup plan is ready':'Review your backup plan',s.darkTitle)}{text(p.recovery?.origin||'Recovery status is unconfirmed.',s.darkSub)}</View></View>
@@ -96,6 +120,8 @@ export default function Dashboard(p:Props){
  </ScrollView><View style={[s.nav,{borderColor:t.line}]}>{tabs.map((tab)=><TouchableOpacity key={tab} accessibilityRole="tab" accessibilityState={{selected:p.tab===tab}} style={s.tab} onPress={()=>go(tab)}><KeylessIcon name={tab} size={21} color={p.tab===tab?t.ink:t.muted}/>{text(tab,{fontSize:12,color:p.tab===tab?t.ink:t.muted,fontWeight:p.tab===tab?'700':'400'})}</TouchableOpacity>)}</View></SafeAreaView>;
 }
 const s=StyleSheet.create({
+ accountSearch:{flexDirection:'row',alignItems:'center',gap:12,paddingLeft:16,minHeight:46,borderRadius:14,marginTop:12},lens:{height:13,width:13,borderRadius:7,borderWidth:1.6},lensHandle:{position:'absolute',height:1.6,width:7,right:-5,bottom:-2,transform:[{rotate:'45deg'}]},filterIcon:{width:44,minHeight:44,alignItems:'center',justifyContent:'center',gap:3},filterStrip:{flexDirection:'row',gap:7,flexWrap:'wrap',marginVertical:4},filterPill:{minHeight:35,borderWidth:1,borderRadius:22,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:4,paddingHorizontal:11},countBadge:{borderRadius:10,minWidth:17,paddingHorizontal:4,alignItems:'center'},serviceRow:{flexDirection:'row',alignItems:'center',gap:12,minHeight:86,paddingVertical:12,paddingHorizontal:2,borderBottomWidth:StyleSheet.hairlineWidth},
+
  homeHeading:{flexDirection:'row',alignItems:'flex-start',gap:12},greeting:{fontSize:34,lineHeight:36,letterSpacing:-1.6,fontWeight:'700',marginTop:11,marginBottom:8},profileDot:{position:'absolute',right:0,bottom:0,width:10,height:10,borderWidth:2,borderRadius:5,backgroundColor:'#78A58C'},unread:{position:'absolute',right:4,top:3,width:6,height:6,borderRadius:3,backgroundColor:'#C85640'},now:{marginLeft:'auto',color:'#B8B7AE',fontSize:12},readiness:{padding:19,gap:10,marginTop:4},seal:{width:40,height:40,borderRadius:20,borderWidth:StyleSheet.hairlineWidth,alignItems:'center',justifyContent:'center'},activityTitle:{fontSize:18,fontWeight:'600',letterSpacing:-0.5},activityRow:{flexDirection:'row',alignItems:'center',gap:11,minHeight:62,paddingVertical:12,paddingHorizontal:14},control:{flexDirection:'row',alignItems:'center',gap:14,paddingHorizontal:10,paddingVertical:16},eye:{width:18,height:13,borderRadius:9,borderWidth:1.5,alignItems:'center',justifyContent:'center'},pupil:{height:5,width:5,borderRadius:3},
 
  spread:{flexDirection:'row',alignItems:'center',justifyContent:'space-between'},round:{width:34,height:34,borderRadius:17,alignItems:'center',justifyContent:'center'},statusPill:{alignSelf:'flex-start',paddingHorizontal:8,paddingVertical:4,borderRadius:6},outline:{marginVertical:8,minHeight:50,alignItems:'center',justifyContent:'center',borderWidth:1,borderRadius:14},requestCard:{backgroundColor:'#191A17',borderRadius:20,overflow:'hidden',marginTop:8},requestHead:{paddingHorizontal:16,minHeight:43,flexDirection:'row',alignItems:'center',gap:8,borderBottomWidth:1,borderBottomColor:'#30312D'},dot:{width:8,height:8,borderRadius:4},inverseLabel:{color:'#F6F6F0',fontSize:14,fontWeight:'600'},requestBody:{flexDirection:'row',alignItems:'center',gap:13,padding:17},appMark:{width:45,height:45,borderRadius:12,alignItems:'center',justifyContent:'center',backgroundColor:'#F0F0E9'},requestFoot:{paddingHorizontal:16,minHeight:45,backgroundColor:'#272823'},accountIcon:{height:46,width:46,borderRadius:12,justifyContent:'center',alignItems:'center'},profile:{flexDirection:'row',alignItems:'center',padding:16,gap:13,marginVertical:10},appearance:{flex:1,borderRadius:14,borderWidth:1,minHeight:52,paddingHorizontal:14,flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
