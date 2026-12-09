@@ -1,63 +1,109 @@
 import * as Auth from 'expo-local-authentication';
-import { useState, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import RecoveryEntryScreen from './RecoveryEntryScreen';
 
-export default function WelcomeScreen({ onContinue, returning = false }: {
-  onContinue: () => void;
-  returning?: boolean;
-}) {
-  const [recover, setRecover] = useState(false);
-  const lock=useRef(false);
-  const [notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
-  async function unlock(){
-    if(lock.current)return;
-    lock.current=true;setBusy(true);setNotice('');
-    try{
-      const result=await Auth.authenticateAsync({promptMessage:'Sign in to Keyless',fallbackLabel:'Use passcode',cancelLabel:'Cancel'});
-      if(result.success)onContinue();
-      else setNotice('Sign-in cancelled or unsuccessful. Try again.');
-    }catch{setNotice('Check your phone security settings and try again.');}
-    finally{lock.current=false;setBusy(false);}
-  }
-  if (recover) return <RecoveryEntryScreen onClose={() => setRecover(false)} />;
+type Props = { onContinue: () => void; returning?: boolean };
 
-  return <View style={styles.page}>
-    <StatusBar style="light"/>
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      {['#122960','#1746B9','#3364F5','#83ADFF','#C5E3FF','#507BF4','#173DA6','#112962','#091938'].map((color,i)=>
-        <View key={color} style={{position:'absolute',width:'170%',height:'90%',borderRadius:260,backgroundColor:color,left:((-106+i*5)+'%') as import('react-native').DimensionValue,top:((-58+i*5)+'%') as import('react-native').DimensionValue,transform:[{rotate:'-36deg'}]}}/>)}
+function KeyIcon() {
+  return <View accessible={false} style={styles.iconTile}>
+    <View style={styles.key}>
+      <View style={styles.ring} />
+      <View style={styles.shaft} />
+      <View style={styles.tooth} />
     </View>
-    <SafeAreaView style={{flex:1}}>
-      <ScrollView contentContainerStyle={styles.content} bounces={false}>
-        <Text style={styles.wordmark}>Keyless</Text>
-        <View style={{flex:1,minHeight:145}}/>
-        <View style={styles.actions}>
-          <Text accessibilityRole="header" style={styles.title}>{returning?'Welcome back':'Welcome to Keyless'}</Text>
-          <Text style={styles.description}>{returning?'Use Face ID or your passcode to open Keyless.':'Set up this phone to approve sign-ins, or recover your existing access.'}</Text>
-          {notice?<Text accessibilityRole="alert" style={styles.description}>{notice}</Text>:null}
-          <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.primary} onPress={()=>returning?void unlock():onContinue()}>
-            <Text style={styles.primaryText}>{busy?'Signing in...':returning?'Sign in':'Sign up'}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.recovery} onPress={()=>returning?setNotice('This phone already has a Keyless identity. To create another, use a phone without an existing setup.'):setRecover(true)}>
-            <Text style={styles.recoveryText}>{returning?'Sign up':'Sign in with recovery'}</Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
-    </SafeAreaView>
   </View>;
 }
 
+export default function WelcomeScreen({ onContinue, returning = false }: Props) {
+  const [page, setPage] = useState<'welcome' | 'help' | 'recovery'>('welcome');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [faceID, setFaceID] = useState(false);
+  const lock = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    if (returning) {
+      Promise.all([Auth.supportedAuthenticationTypesAsync(), Auth.isEnrolledAsync()])
+        .then(([types, enrolled]) => {
+          if (active) setFaceID(enrolled && types.includes(Auth.AuthenticationType.FACIAL_RECOGNITION));
+        }).catch(() => {});
+    }
+    return () => { active = false; };
+  }, [returning]);
+
+  async function unlock() {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setNotice('');
+    try {
+      const result = await Auth.authenticateAsync({
+        promptMessage: 'Sign in to Keyless', fallbackLabel: 'Use passcode', cancelLabel: 'Cancel',
+      });
+      if (result.success) onContinue();
+      else setNotice('Sign-in did not finish. Tap Sign in to try again.');
+    } catch {
+      setNotice('Check your phone security settings and try again.');
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  if (page === 'recovery') return <RecoveryEntryScreen onClose={() => setPage('help')} />;
+  const help = page === 'help';
+  const heading = help ? 'How Keyless works' : returning ? 'Welcome back.' : 'Your phone\nis your key.';
+  const description = help
+    ? 'Connect a computer to this phone. When a website requests a sign-in, review the website and computer in Keyless before you approve.'
+    : returning ? 'Unlock Keyless to see your devices and review sign-in requests.'
+    : 'Connect your computer and approve sign-ins from this phone.';
+  const action = help ? 'Back' : returning ? (faceID ? 'Sign in with Face ID' : 'Sign in') : 'Get started';
+
+  return <SafeAreaView style={styles.page}>
+    <StatusBar style="light" />
+    <ScrollView contentContainerStyle={styles.content} bounces={false}>
+      <View style={styles.hero}>
+        <KeyIcon />
+        <Text accessibilityRole="header" style={styles.title}>{heading}</Text>
+        <Text style={styles.description}>{description}</Text>
+      </View>
+      <View style={styles.actions}>
+        {!!notice && <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>}
+        <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.primary}
+          onPress={() => help ? setPage('welcome') : returning ? void unlock() : onContinue()}>
+          <Text style={styles.primaryText}>{busy ? 'Signing in…' : action}</Text>
+        </TouchableOpacity>
+        {!help && <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.secondary}
+          onPress={() => { setNotice(''); setPage('help'); }}>
+          <Text style={styles.secondaryText}>How Keyless works</Text>
+        </TouchableOpacity>}
+        {help && !returning && <TouchableOpacity accessibilityRole="button" style={styles.secondary}
+          onPress={() => setPage('recovery')}>
+          <Text style={styles.secondaryText}>Sign in with recovery</Text>
+        </TouchableOpacity>}
+      </View>
+    </ScrollView>
+  </SafeAreaView>;
+}
+
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#071535' },
-  content: { flexGrow: 1, paddingHorizontal: 18, paddingTop: 24, paddingBottom: 28, width: '100%', maxWidth: 540, alignSelf: 'center' },
-  wordmark: { fontSize: 31, fontWeight: '700', letterSpacing: -1, color: '#FFFFFF', marginLeft: 10 },
-  title: { fontSize: 30, fontWeight: '700', letterSpacing: -1.2, color: '#111111' },
-  description: { fontSize: 17, lineHeight: 25, color: '#595963', marginTop: 14 },
-  actions: { backgroundColor: 'white', borderRadius: 26, padding: 24, paddingBottom: 10 },
-  primary: { marginTop: 24, minHeight: 56, paddingHorizontal: 24, paddingVertical: 17, borderRadius: 16, backgroundColor: '#111111', alignItems: 'center', justifyContent: 'center' },
-  primaryText: { fontSize: 17, fontWeight: '600', color: '#FFFFFF', textAlign: 'center' },
-  recovery: { minHeight: 48, paddingVertical: 16, paddingHorizontal: 8, marginTop: 8, alignItems: 'center', justifyContent: 'center' },
-  recoveryText: { fontSize: 16, fontWeight:'600', color: '#173DA6', textAlign: 'center' },
+  page: { flex: 1, backgroundColor: '#0A0A0D' },
+  content: { flexGrow: 1, width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: 28, paddingBottom: 16 },
+  hero: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 44 },
+  iconTile: { width: 76, height: 76, borderRadius: 23, backgroundColor: '#19191D', alignItems: 'center', justifyContent: 'center' },
+  key: { width: 32, height: 18, transform: [{ rotate: '45deg' }] },
+  ring: { position: 'absolute', left: 0, top: 1, width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: '#FAFAFC' },
+  shaft: { position: 'absolute', left: 15, top: 8, width: 16, height: 2, backgroundColor: '#FAFAFC' },
+  tooth: { position: 'absolute', right: 1, top: 8, width: 2, height: 7, backgroundColor: '#FAFAFC' },
+  title: { marginTop: 28, fontSize: 39, fontWeight: '700', letterSpacing: -1.4, color: '#FAFAFC', textAlign: 'center' },
+  description: { maxWidth: 330, marginTop: 14, fontSize: 17, lineHeight: 25, textAlign: 'center', color: '#BCBCC5' },
+  actions: { gap: 6 },
+  primary: { minHeight: 54, padding: 15, borderRadius: 15, backgroundColor: '#FAFAFC', justifyContent: 'center' },
+  primaryText: { color: '#111114', textAlign: 'center', fontSize: 17, fontWeight: '600' },
+  secondary: { minHeight: 48, justifyContent: 'center', padding: 10 },
+  secondaryText: { color: '#C3C3CB', fontSize: 16, textAlign: 'center' },
+  notice: { color: '#FFFFFF', fontSize: 16, textAlign: 'center', marginBottom: 10 },
 });
