@@ -39,6 +39,7 @@ import {
 
 import PairingScanner from './src/components/PairingScanner';
 
+import type { Activity } from './src/screens/Dashboard';
 import HomeScreen from './src/screens/HomeScreen';
 import ComputerTrustSetupScreen from './src/screens/ComputerTrustSetupScreen';
 import PhoneEnrollmentSetupScreen from './src/screens/PhoneEnrollmentSetupScreen';
@@ -66,6 +67,7 @@ type Screen =
   | 'signInRequest';
 
 export default function App() {
+  const [events,setEvents]=useState<Activity[]>([]);
   const [introSeen, setIntroSeen] = useState(false);
   function finishIntro() {
     setIntroSeen(true);
@@ -684,6 +686,7 @@ export default function App() {
           signed.signature
         );
 
+      setEvents(previous => [{id:currentRequest.authId,title:currentRequest.appName+' sign-in approved',computer:currentRequest.computerName,time:Date.now()}, ...previous.filter(item=>item.id!==currentRequest.authId)].slice(0,20));
       console.log(
         'Authentication approved:',
         result
@@ -852,6 +855,7 @@ export default function App() {
           signed.signature
         );
 
+      setEvents(previous => [{id:currentRequest.authId,title:currentRequest.appName+' sign-in denied',computer:currentRequest.computerName,time:Date.now()}, ...previous.filter(item=>item.id!==currentRequest.authId)].slice(0,20));
       console.log(
         'Authentication denied:',
         result
@@ -1221,6 +1225,7 @@ export default function App() {
 
     return (
       <HomeScreen
+        events={events} pairedCount={trustedComputers.length}
         onShowWelcome={() => setIntroSeen(false)}
         onVerifyComputerSetup={() => setScreen('computerTrustSetup')}
         onReviewPhoneSetup={() => setScreen('phoneEnrollmentSetup')}

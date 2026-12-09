@@ -1,3 +1,5 @@
+import Dashboard, {Activity} from './Dashboard';
+import {loadEnrollmentAuthority} from '../crypto/enrollment-authority';
 import { getRecoveryStatus, RecoveryStatus } from '../crypto/recovery-status';
 import { createRequestPoller } from '../api/request-poller';
 import KeylessInfoScreen from './KeylessInfoScreen';
@@ -17,24 +19,25 @@ import HostedTestConnectionScreen from './HostedTestConnectionScreen';
 import IndependentSigninScreen from './IndependentSigninScreen';
 import ComputerTrustSetupScreen from './ComputerTrustSetupScreen';
 
-type Props={onShowWelcome?:()=>void;onVerifyComputerSetup?:()=>void;onReviewPhoneSetup?:()=>void;computerName?:string;computerDeviceId?:string;revokingComputer?:boolean;onConnectComputer:()=>void;onReviewSignIn:(request:AuthSession)=>void;onRevokeComputer:(id:string)=>void};
+type Props={events:Activity[];pairedCount:number;onShowWelcome?:()=>void;onVerifyComputerSetup?:()=>void;onReviewPhoneSetup?:()=>void;computerName?:string;computerDeviceId?:string;revokingComputer?:boolean;onConnectComputer:()=>void;onReviewSignIn:(request:AuthSession)=>void;onRevokeComputer:(id:string)=>void};
 type Tab='Home'|'Accounts'|'Recovery'|'Settings';
 function TabIcon({name,selected}:{name:Tab;selected:boolean}) {
   const color=selected?'#20211D':'#666670';
   return <View style={styles.navIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-    {name==='Home'?<><View style={[styles.houseRoof,{borderColor:color}]}/><View style={[styles.houseBody,{borderColor:color}]}><View style={[styles.houseDoor,{borderColor:color}]}/></View></>:name==='Recovery'?<Text style={{color,fontSize:21}}>✚</Text>:name==='Accounts'?<><View style={[styles.monitor,{borderColor:color}]}/><View style={[styles.monitorStand,{backgroundColor:color}]}/><View style={[styles.monitorFoot,{backgroundColor:color}]}/></>:<>{[0,1,2].map(index=><View key={index} style={[styles.sliderRail,{top:4+index*8,backgroundColor:color}]}><View style={[styles.sliderKnob,{left:index===1?13:5,borderColor:color}]}/></View>)}</>}
+    {name==='Home'?<><View style={[styles.houseRoof,{borderColor:color}]}/><View style={[styles.houseBody,{borderColor:color}]}><View style={[styles.houseDoor,{borderColor:color}]}/></View></>:name==='Recovery'?<Text style={{color,fontSize:21}}>âœš</Text>:name==='Accounts'?<><View style={[styles.monitor,{borderColor:color}]}/><View style={[styles.monitorStand,{backgroundColor:color}]}/><View style={[styles.monitorFoot,{backgroundColor:color}]}/></>:<>{[0,1,2].map(index=><View key={index} style={[styles.sliderRail,{top:4+index*8,backgroundColor:color}]}><View style={[styles.sliderKnob,{left:index===1?13:5,borderColor:color}]}/></View>)}</>}
   </View>;
 }
 type Detail='independent'|'phone'|'additional'|'recovery'|'replace'|'tests'|'trust'|'about'|'help'|'identity'|null;
 function Row({title,subtitle,onPress}:{title:string;subtitle:string;onPress:()=>void}) {
-  return <TouchableOpacity accessibilityRole="button" style={styles.row} onPress={onPress}><View style={styles.grow}><Text style={styles.actionTitle}>{title}</Text><Text style={styles.description}>{subtitle}</Text></View><Text style={styles.chevron}>›</Text></TouchableOpacity>;
+  return <TouchableOpacity accessibilityRole="button" style={styles.row} onPress={onPress}><View style={styles.grow}><Text style={styles.actionTitle}>{title}</Text><Text style={styles.description}>{subtitle}</Text></View><Text style={styles.chevron}>â€º</Text></TouchableOpacity>;
 }
-export default function HomeScreen({computerName,computerDeviceId,revokingComputer=false,onConnectComputer,onReviewSignIn,onRevokeComputer,onShowWelcome}:Props){
+export default function HomeScreen({events,pairedCount,computerName,computerDeviceId,revokingComputer=false,onConnectComputer,onReviewSignIn,onRevokeComputer,onShowWelcome}:Props){
   const [tab,setTab]=useState<Tab>('Home'),[detail,setDetail]=useState<Detail>(null);
   const [pending,setPending]=useState<AuthSession|null>(null),[checking,setChecking]=useState(true),[offline,setOffline]=useState(false);
   const [retry,setRetry]=useState(0);
-  const [help,setHelp]=useState(false);
-  const [tools,setTools]=useState(false),[deviceDetails,setDeviceDetails]=useState(false);
+  const [devicesOpen,setDevicesOpen]=useState(false),[deviceDetails,setDeviceDetails]=useState(false);
+  const [site,setSite]=useState<string|null>(null);
+  useEffect(()=>{let active=true;setSite(null);loadEnrollmentAuthority().then(value=>{if(active&&value.desktopDeviceId===computerDeviceId)setSite(value.origin);}).catch(()=>{});return()=>{active=false;};},[detail,computerDeviceId]);
   const hasComputer=Boolean(computerName&&computerDeviceId);
   const [recoveryStatus,setRecoveryStatus]=useState<RecoveryStatus|null>(null);
   useEffect(()=>{
@@ -54,7 +57,7 @@ export default function HomeScreen({computerName,computerDeviceId,revokingComput
     void refresh();const timer=setInterval(()=>void refresh(),30000);
     return()=>{alive=false;clear();clearInterval(timer);listener.remove();};
   },[detail,retry]);
-  const recoveryLabel=recoveryStatus?.status==='enabled'?'Code set up · Web Demo on this PC':recoveryStatus?.status==='not-enabled'?'Code not set up · Review setup':recoveryStatus?.status==='revoked'?'Phone revoked · Review recovery':'Status not confirmed · Review setup';
+  const recoveryLabel=recoveryStatus?.status==='enabled'?'Code set up Â· Web Demo on this PC':recoveryStatus?.status==='not-enabled'?'Code not set up Â· Review setup':recoveryStatus?.status==='revoked'?'Phone revoked Â· Review recovery':'Status not confirmed Â· Review setup';
 
   const connectionColor=checking?'#666670':offline?'#A66B12':'#36644E';
   const connectionText=checking?'Checking request connection':offline?'Request connection unavailable':'Request connection available';
@@ -87,39 +90,11 @@ export default function HomeScreen({computerName,computerDeviceId,revokingComput
   if(detail==='tests')return <HostedTestConnectionScreen onClose={close}/>;
   if(detail==='independent')return <IndependentSigninScreen onClose={close}/>;
   if(detail==='trust')return <ComputerTrustSetupScreen onClose={close}/>;
-  return <SafeAreaView style={styles.page}>
-    <StatusBar style="dark"/>
-    <ScrollView key={tab} contentContainerStyle={styles.content}>
-      <View style={styles.mast}><Text style={styles.brand}>Keyless</Text>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Phone details" style={styles.profile} onPress={phoneDetails}><View style={styles.phoneOutline}/></TouchableOpacity>
-      </View>
-      <Text style={styles.sectionLabel}>{tab === 'Home' ? new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'}).toUpperCase() : tab === 'Accounts' ? 'YOUR DIGITAL ACCESS' : tab === 'Recovery' ? 'RECOVERY CENTRE' : 'KEYLESS'}</Text>
-      <Text accessibilityRole="header" style={styles.title}>{tab === 'Home' ? 'Your Keyless' : tab === 'Recovery' ? 'What if you lost your phone today?' : tab}</Text>
-      {tab==='Home'?<>
-        <View style={styles.requestPanel} accessibilityLiveRegion="polite">
-          <Text style={styles.panelLabel}>{checking?'CHECKING CONNECTION':offline?'CONNECTION UNAVAILABLE':pending?'SIGN-IN WAITING':'SIGN-IN REQUESTS'}</Text>
-          <Text style={styles.panelTitle}>{checking?'Checking requests…':offline?'Reconnect your computer':pending?pending.appName:'You’re all caught up.'}</Text>
-          <Text style={styles.panelBody}>{offline?'Open Keyless on your computer and use the same Wi-Fi.':pending?pending.computerName:'New requests appear here.'}</Text>
-          {pending?.origin && <Text selectable style={styles.panelBody}>{pending.origin}</Text>}
-          {pending && !offline && !checking && <TouchableOpacity accessibilityRole="button" style={styles.panelAction} onPress={()=>onReviewSignIn(pending)}><Text style={styles.panelButton}>Review request   →</Text></TouchableOpacity>}
-          {offline && !checking && <TouchableOpacity accessibilityRole="button" style={styles.panelAction} onPress={()=>{setChecking(true);setRetry(value=>value+1);}}><Text style={styles.panelButton}>Try again   →</Text></TouchableOpacity>}
-        </View>
-        <TouchableOpacity accessibilityRole="button" style={styles.paper} onPress={()=>setTab('Recovery')}>
-          <Text style={styles.sectionLabel}>YOUR RECOVERY</Text><Text style={styles.cardTitle}>{recoveryLabel.split(' · ')[0]}</Text>
-          <Text style={styles.link}>Review recovery options   ›</Text>
-        </TouchableOpacity>
-        <Text accessibilityRole="header" style={styles.cardTitle}>At a glance</Text>
-        <Row title={hasComputer ? computerName! : 'Connect your first computer'} subtitle={hasComputer?'Paired computer':'Scan its pairing code to get started.'} onPress={hasComputer?()=>setTab('Accounts'):onConnectComputer}/>
-        <Row title="This phone" subtitle="View verification code" onPress={phoneDetails}/>
-      </>:null}
-      {tab==='Recovery'?<>
-        <Text style={styles.subtitle}>Manage the recovery code for your paired computer.</Text>
-        <View style={styles.paper}><Text style={styles.sectionLabel}>RECOVERY STATUS</Text><Text style={styles.cardTitle}>{recoveryLabel}</Text></View>
-        <Text style={styles.cardTitle}>Your recovery options</Text>
-        <Row title="Set up recovery" subtitle="Review setup with your trusted phone." onPress={()=>setDetail('recovery')}/>
-        <Row title="Recover access on a new phone" subtitle="Use your saved code and computer." onPress={()=>setDetail('replace')}/>
-      </>:null}
-      {tab==='Accounts'?<>
+  if(!devicesOpen)return <Dashboard tab={tab} setTab={setTab} open={d=>d==='devices'?setDevicesOpen(true):setDetail(d)} connect={onConnectComputer} retry={()=>setRetry(n=>n+1)} review={onReviewSignIn} request={pending} checking={checking} offline={offline} recovery={recoveryStatus} site={site} devices={pairedCount} events={events}/>;
+  return <SafeAreaView style={styles.page}><StatusBar style="dark"/><ScrollView contentContainerStyle={styles.content}>
+    <TouchableOpacity accessibilityRole="button" onPress={()=>setDevicesOpen(false)}><Text style={styles.link}>â€¹ Back</Text></TouchableOpacity>
+    <Text accessibilityRole="header" style={styles.title}>Devices</Text>
+
         <Text style={styles.subtitle}>Manage the devices you use to access your accounts.</Text><Text style={styles.sectionLabel}>THIS PHONE</Text><View style={styles.card}><View style={styles.deviceHeader}><View style={styles.deviceGlyph} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><View style={styles.phoneOutline}><View style={styles.phoneSpeaker}/><View style={styles.phoneHomeBar}/></View></View><View style={styles.grow}><Text style={styles.rowTitle}>This phone</Text><Text style={styles.description}>Your local Keyless identity</Text></View></View><TouchableOpacity accessibilityRole="button" style={styles.detailToggle} onPress={()=>void phoneDetails()}><View style={styles.disclosureHeading}><Text style={styles.link}>View verification code</Text><Text style={styles.chevron}>›</Text></View></TouchableOpacity></View>
         <Text style={styles.sectionLabel}>COMPUTERS</Text>
         {hasComputer?<View style={styles.card}><View style={styles.deviceHeader}><View style={styles.deviceGlyph}><TabIcon name="Accounts" selected={true}/></View><View style={styles.grow}><Text style={styles.rowTitle}>{computerName}</Text><Text style={styles.description}>Paired with this phone</Text><View style={[styles.connectionHeading,{marginTop:8,flexWrap:'wrap'}]}><View style={[styles.signalDot,{backgroundColor:connectionColor}]}/><Text style={styles.description}>{connectionText}</Text></View></View></View>
@@ -128,19 +103,7 @@ export default function HomeScreen({computerName,computerDeviceId,revokingComput
         </View>:<View style={styles.card}><Text style={styles.cardTitle}>No paired computers</Text><Text style={styles.body}>Connect a computer to start using Keyless.</Text></View>}
         <Row title="Connect a computer" subtitle="Scan a pairing code." onPress={onConnectComputer}/>
         <Text accessibilityRole="header" style={styles.groupTitle}>PHONE SETUP</Text><Row title="Add another phone" subtitle="Approve an additional phone." onPress={()=>setDetail('additional')}/>
-      </>:null}
-      {tab==='Settings'?<>
-        <Text style={styles.sectionLabel}>PREFERENCES</Text><Row title="Recovery preferences" subtitle="Prepare for losing access to your phone." onPress={()=>setDetail('recovery')}/><Row title="Recover access" subtitle="Use recovery to move access to this phone." onPress={()=>setDetail('replace')}/>
-        <Text accessibilityRole="header" style={styles.groupTitle}>ABOUT & HELP</Text><Row title="Phone details" subtitle="View your public-key verification code." onPress={()=>void phoneDetails()}/><Row title="About Keyless" subtitle="How Keyless works." onPress={()=>setDetail('about')}/>
-        <Row title="Help with sign-ins" subtitle="Connection, approvals, and recovery." onPress={()=>setDetail('help')}/>
-        <Text style={styles.note}>Keyless · Version 1.0.0</Text>
-        <Row title="Independent sign-in test" subtitle="Scan a QR for the separate demonstration website." onPress={()=>setDetail('independent')}/>
-        {__DEV__ ? <><TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:tools}} style={styles.advancedCard} onPress={()=>setTools(!tools)}><View style={styles.disclosureHeading}><Text style={styles.rowTitle}>Advanced tools</Text><View style={[styles.disclosureChevron,tools&&styles.disclosureOpen]}/></View><Text style={styles.description}>{tools?'Tap to hide setup and test tools.':'Setup trust and hosted tests · Tap to expand'}</Text></TouchableOpacity>
-        {tools?<><Row title="Computer setup trust" subtitle="Inspect the trusted setup authority." onPress={()=>setDetail('trust')}/><Row title="Hosted test tools" subtitle="Checks for the separate disposable account." onPress={()=>setDetail('tests')}/></>:null}</> : null}
-      </>:null}
-    </ScrollView>
-    <View style={styles.navigation}>{(['Home','Accounts','Recovery','Settings'] as Tab[]).map(item=><TouchableOpacity key={item} accessibilityRole="tab" accessibilityState={{selected:tab===item}} style={styles.tab} onPress={()=>setTab(item)}><TabIcon name={item} selected={tab===item}/><Text style={[styles.tabText,tab===item&&styles.tabActive]}>{item}</Text></TouchableOpacity>)}</View>
-  </SafeAreaView>;
+    </ScrollView></SafeAreaView>;
 }
 const styles=StyleSheet.create({
  mast:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingTop:8},

@@ -1,3 +1,4 @@
+import SignupTour from './SignupTour';
 import * as Auth from 'expo-local-authentication';
 import { useRef, useState } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -13,7 +14,7 @@ function KeyMark() {
 }
 
 export default function WelcomeScreen({ onContinue, returning = false }: Props) {
-  const [page, setPage] = useState<'welcome' | 'help' | 'recovery'>('welcome');
+  const [page, setPage] = useState<'welcome' | 'help' | 'signup' | 'recovery'>('welcome');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -37,6 +38,7 @@ export default function WelcomeScreen({ onContinue, returning = false }: Props) 
     }
   }
 
+  if (page === 'signup') return <SignupTour onBack={()=>setPage('welcome')} onFinish={onContinue}/>;
   if (page === 'recovery') return <RecoveryEntryScreen onClose={() => setPage('welcome')} />;
   const help = page === 'help';
   const heading = help ? 'How Keyless works' : 'Your digital life.\nAlways yours.';
@@ -52,7 +54,7 @@ export default function WelcomeScreen({ onContinue, returning = false }: Props) 
     if (returning) {
       setNotice('This phone already has a Keyless identity. Sign in to use it, or start setup on a new phone.');
     } else {
-      onContinue();
+      setPage('signup');
     }
   }
   return <SafeAreaView style={styles.page}>
