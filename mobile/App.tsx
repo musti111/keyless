@@ -46,6 +46,7 @@ import PhoneEnrollmentSetupScreen from './src/screens/PhoneEnrollmentSetupScreen
 import SignInRequestScreen from './src/screens/SignInRequestScreen';
 
 import {
+  markSetupComplete,
   addTrustedComputer,
   getAppState,
   TrustedComputer,
@@ -69,9 +70,15 @@ type Screen =
 export default function App() {
   const [events,setEvents]=useState<Activity[]>([]);
   const [introSeen, setIntroSeen] = useState(false);
-  function finishIntro() {
+  async function finishSignup() {
+    const result = await LocalAuthentication.authenticateAsync({
+      promptMessage: 'Unlock your Keyless identity', fallbackLabel: 'Use passcode',
+    });
+    if (!result.success) throw new Error('Unlock your phone to finish setup.');
+    await createKeylessIdentity();
+    await markSetupComplete();
+    setScreen('home');
     setIntroSeen(true);
-    if (screen === 'welcome') setScreen('createIdentity');
   }
 
   const [screen, setScreen] =
@@ -1174,7 +1181,7 @@ export default function App() {
   // SIGN-IN REQUEST
   // ==================================================
 
-  if (!introSeen || screen === 'welcome') return <WelcomeScreen returning={screen !== 'welcome'} onContinue={finishIntro} />;
+  if (!introSeen || screen === 'welcome') return <WelcomeScreen returning={screen !== 'welcome'} onContinue={() => setIntroSeen(true)} onFinishSignup={finishSignup} />;
 
   if (
     screen ===

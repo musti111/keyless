@@ -5,7 +5,7 @@ import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } fr
 import { StatusBar } from 'expo-status-bar';
 import RecoveryEntryScreen from './RecoveryEntryScreen';
 
-type Props = { onContinue: () => void; returning?: boolean };
+type Props = { onContinue: () => void; onFinishSignup: () => Promise<void>; returning?: boolean };
 
 function KeyMark() {
   return <View accessible={false} style={styles.disc}>
@@ -13,7 +13,7 @@ function KeyMark() {
   </View>;
 }
 
-export default function WelcomeScreen({ onContinue, returning = false }: Props) {
+export default function WelcomeScreen({ onContinue, onFinishSignup, returning = false }: Props) {
   const [page, setPage] = useState<'welcome' | 'help' | 'signup' | 'recovery'>('welcome');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -38,7 +38,7 @@ export default function WelcomeScreen({ onContinue, returning = false }: Props) 
     }
   }
 
-  if (page === 'signup') return <SignupTour onBack={()=>setPage('welcome')} onFinish={onContinue}/>;
+  if (page === 'signup') return <SignupTour onBack={()=>setPage('welcome')} onFinish={onFinishSignup}/>;
   if (page === 'recovery') return <RecoveryEntryScreen onClose={() => setPage('welcome')} />;
   const help = page === 'help';
   const heading = help ? 'How Keyless works' : 'Your digital life.\nAlways yours.';
@@ -51,11 +51,8 @@ export default function WelcomeScreen({ onContinue, returning = false }: Props) 
   }
 
   function signUp() {
-    if (returning) {
-      setNotice('This phone already has a Keyless identity. Sign in to use it, or start setup on a new phone.');
-    } else {
-      setPage('signup');
-    }
+    setNotice('');
+    setPage('signup');
   }
   return <SafeAreaView style={styles.page}>
     <StatusBar style="light" />
