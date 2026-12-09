@@ -11,6 +11,7 @@ import {origin} from './origin';
 export default function App(){
  const [permission,ask]=useCameraPermissions();
  const [scan,setScan]=useState(false),[request,setRequest]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+ const [approvedAccount,setApprovedAccount]=useState('');
  const lock=useRef(false),scanning=useRef(false),epoch=useRef(0);
  useEffect(()=>{
   const listener=AppState.addEventListener('change',state=>{
@@ -47,7 +48,8 @@ export default function App(){
     const r=await fetch(origin+'/approve',{method:'POST',credentials:'omit',redirect:'error',signal:controller.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({nonce:check().nonce,key:identity.publicKey,signature})});
     if(!r.ok||r.url!==origin+'/approve')throw Error();
     const x=await r.json();
-    if(token===epoch.current)setMessage('Approved. Compare the demo number in your browser with '+x.account+'.');
+    if(typeof x.account!=='string'||!/^[a-f0-9]{16}$/.test(x.account))throw Error();
+    setApprovedAccount(x.account);
    }finally{clearTimeout(timer);}
   }catch{setMessage('Could not confirm sign-in. Check the browser before trying again.');}
   finally{lock.current=false;setBusy(false);setRequest('');}
@@ -61,7 +63,12 @@ export default function App(){
  }
  return <SafeAreaView style={{flex:1,backgroundColor:'#091938'}}><ScrollView contentContainerStyle={{padding:26}}>
   <Text style={{color:'white',fontSize:28,fontWeight:'700'}}>Keyless Beta</Text>
-  {scan?<CameraView style={{height:390,marginTop:24}} barcodeScannerSettings={{barcodeTypes:['qr']}} onBarcodeScanned={({data})=>{
+  {approvedAccount?<>
+   <Text accessibilityRole="header" style={{color:'white',fontSize:34,fontWeight:'700',marginTop:60}}>Sign-in approved</Text>
+   <Text style={{color:'white',fontSize:19,lineHeight:27,marginVertical:18}}>Continue in your computer browser.</Text>
+   <Text selectable style={{color:'#caddff',fontSize:17}}>Demo {approvedAccount}</Text>
+   {button('Done',()=>{setApprovedAccount('');setMessage('');})}
+  </>:scan?<CameraView style={{height:390,marginTop:24}} barcodeScannerSettings={{barcodeTypes:['qr']}} onBarcodeScanned={({data})=>{
    if(!scanning.current)return;scanning.current=false;setScan(false);
    try{validate(data);setRequest(data);}catch{setMessage('Invalid or expired QR. Request a new one.');}
   }}/>:<>
